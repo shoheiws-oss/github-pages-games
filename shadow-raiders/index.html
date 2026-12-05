@@ -2690,8 +2690,8 @@
           box.innerHTML = '<h3>装備の奪取（任意）</h3>'+drawnHtml()+'<p><b>'+esc(sv.name)+'</b> を攻撃で脱落させました。公式Q&Aでは、装備を奪うかどうかは任意です。奪う場合は '+esc(sv.name)+' の装備からランダムで最大'+pend.max+'枚を獲得します。</p>' +
             '<p>'+esc(sv.name)+' の装備：'+sv.equip.map(function(eid){ return esc(CARDS[eid].name); }).join('、')+'</p>' +
             '<div class="btns"><button type="button" class="primary" id="act-steal">装備を奪う</button><button type="button" id="act-nosteal">奪わない</button></div>';
-          $('act-steal').addEventListener('click', function(){ G.pending=null; stealEquip(sk, sv, pend.max); processStealQueue(function(){ renderAll(); }); });
-          $('act-nosteal').addEventListener('click', function(){ G.pending=null; addLog(sk.name+' は '+sv.name+' の装備を奪わなかった'); processStealQueue(function(){ renderAll(); }); });
+          $('act-steal').addEventListener('click', function(){ var pd=G.pending; G.pending=null; stealEquip(sk, sv, pend.max); processStealQueue(pd && pd.after ? pd.after : function(){ renderAll(); }); });
+          $('act-nosteal').addEventListener('click', function(){ var pd=G.pending; G.pending=null; addLog(sk.name+' は '+sv.name+' の装備を奪わなかった'); processStealQueue(pd && pd.after ? pd.after : function(){ renderAll(); }); });
           return;
         }
         if (pend.type==='byronSteal'){
@@ -3978,7 +3978,10 @@
       var item = q.shift();
       var killer = playerById(item.killerId), victim = playerById(item.victimId);
       if (!killer || !killer.alive || !victim || !victim.equip.length){ processStealQueue(done); return; }
-      G.pending = { type:'stealChoice', killerId:item.killerId, victimId:item.victimId, max:item.max };
+      /* 継続コールバック done は pending 側に保持する。ボタンのハンドラが
+         これを取り出して processStealQueue に渡し直さないと、攻撃後処理
+         （finishAttackCtx への到達）が失われてソフトロックする */
+      G.pending = { type:'stealChoice', killerId:item.killerId, victimId:item.victimId, max:item.max, after:done };
       renderAll();
     }
     /* 公式Q&A：ヴァンパイアの死の接吻は、ダメージを与えたタイミングごとに
