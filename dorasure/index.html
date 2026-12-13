@@ -287,6 +287,11 @@ footer{color:var(--ink2);font-size:.8em;text-align:center;padding:18px 10px 30px
 <div class="card hidden" id="onlineRoomBox" style="margin-top:10px">
 <p class="kv" style="text-align:center;margin:0">ルームコード（友達に伝えてね）</p>
 <div class="roomcode" id="roomCodeView">----</div>
+<div class="ctl" style="justify-content:center;align-items:center">
+<input type="text" id="inviteUrl" readonly style="flex:1;min-width:220px" aria-label="招待URL" />
+<button class="gold" id="btnCopyInvite">招待URLをコピー</button>
+</div>
+<p class="kv" id="inviteHint" style="text-align:center;margin:0">このURLを渡すだけで、友達は部屋コード入力なしで参加画面まで来られます。</p>
 <p class="kv" id="roomExpView" style="text-align:center"></p>
 <div id="memberList"></div>
 <label class="fl">あなたのキャラクター</label>
@@ -2231,6 +2236,30 @@ function pushState(){ if(MODE==="online"&&roomRef&&G){ roomRef.child("game").set
 function pushPlayerField(seat, key, val){ if(roomRef&&G){ roomRef.child("game/players/"+seat+"/"+key).set(val).catch(()=>{}); } }
 function genCode(){ const cs="ABCDEFGHJKMNPQRSTUVWXYZ23456789"; let s=""; for(let i=0;i<4;i++) s+=cs[Math.floor(Math.random()*cs.length)]; return s; }
 $("#btnOnline").onclick=()=>{ $("#onExp").innerHTML=expCheckboxesHTML("onExp", []); showScreen("scr-online"); };
+function inviteUrlFor(code){
+  let base;
+  if(location.protocol==="http:"||location.protocol==="https:") base=location.origin+location.pathname;
+  else base=location.href.split(/[?#]/)[0];
+  return base+"?room="+encodeURIComponent(code);
+}
+$("#btnCopyInvite").onclick=async()=>{
+  const url=$("#inviteUrl").value; if(!url) return;
+  let ok=false;
+  try{ await navigator.clipboard.writeText(url); ok=true; }
+  catch(e){ const el=$("#inviteUrl"); el.focus(); el.select(); try{ ok=document.execCommand("copy"); }catch(_){} }
+  $("#inviteHint").textContent = ok ? "招待URLをコピーしました！友達に送ってね。" : "コピーできませんでした。URL欄を長押し／選択してコピーしてください。";
+};
+/* 招待URL（?room=XXXX）で開いたらオンライン画面へ進み、コードを自動入力 */
+(function(){
+  let code="";
+  try{ code=(new URLSearchParams(location.search).get("room")||"").trim().toUpperCase(); }catch(e){}
+  if(!/^[A-Z0-9]{4}$/.test(code)) return;
+  $("#btnOnline").click();
+  $("#joinCode").value=code;
+  $("#onStatus").textContent="招待URLから来ました（ルーム "+code+"）。名前を確認して「参加する」を押してね。";
+  const nameEl=$("#onName"); nameEl.focus(); nameEl.select();
+  nameEl.addEventListener("keydown", e=>{ if(e.key==="Enter") $("#btnJoin").click(); });
+})();
 $("#btnCreate").onclick=async()=>{
   if(!db){ $("#onStatus").textContent="オンライン機能に接続できませんでした（ネットワークを確認してください）。"; return; }
   const name=cleanName($("#onName").value); MY.name=name;
@@ -2259,6 +2288,8 @@ $("#btnJoin").onclick=async()=>{
 function enterRoomUI(){
   $("#onlineJoinBox").classList.add("hidden"); $("#onlineRoomBox").classList.remove("hidden");
   $("#roomCodeView").textContent=ROOM.code;
+  $("#inviteUrl").value=inviteUrlFor(ROOM.code);
+  try{ history.replaceState(null,"",inviteUrlFor(ROOM.code)); }catch(e){}
   const exps=(ROOM.expansions||[]).map(id=>EXPANSIONS[id].name);
   $("#roomExpView").textContent = "使用中の拡張：" + (exps.length? exps.join("／") : "なし（基本セットのみ）");
   if(ROOM.hostId===MY.clientId) $("#btnStartOnline").classList.remove("hidden");

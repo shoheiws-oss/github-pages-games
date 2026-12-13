@@ -711,6 +711,13 @@
               <label>ルームコード（この対戦の合言葉）</label>
               <div class="roomcode" id="room-code">----</div>
               <p class="hint">友達と遊ぶときの目印です。同じコードだと同じ初期配置になります。<button type="button" class="small ghost" id="btn-newcode">コードを作り直す</button></p>
+              <div id="invite-row" class="hidden">
+                <div class="join-row">
+                  <input type="text" id="invite-url" readonly aria-label="招待URL" style="text-transform:none;letter-spacing:normal;font-weight:normal;text-align:left" />
+                  <button type="button" id="btn-copy-invite">招待URLをコピー</button>
+                </div>
+                <p class="hint" id="invite-hint">このURLを渡すだけで、友達は部屋コード入力なしで参加画面まで来られます。</p>
+              </div>
             </div>
             <div class="field">
               <label>遊び方</label>
@@ -1547,7 +1554,7 @@
       OL.myName = ($('online-name').value || '').trim() || 'プレイヤー';
       OL.isHost = true; OL.roomCode = L.code;
       olRef(olRoomPath()).set({ status: 'lobby', host: OL.myId, exp: L.exp, total: L.total, customMix: !!L.customMix, customPair: L.customPair || {}, excluded: L.excluded || {}, createdAt: Date.now() })
-        .then(function(){ olJoinMember(); olAttach(); olRenderMembers(); })
+        .then(function(){ olJoinMember(); olAttach(); olRenderMembers(); showInviteUrl(); })
         .catch(function(){ olSetStatus('<span class="online-dot off"></span>ルームを作成できませんでした。データベースのルール（テストモード）を確認してください。'); });
     }
     function olJoinRoom(){
@@ -1566,7 +1573,7 @@
         olApplyRoomSettings(room);
         $('room-code').textContent = code;
         renderLobby();
-        olJoinMember(); olAttach(); olRenderMembers();
+        olJoinMember(); olAttach(); olRenderMembers(); showInviteUrl();
       }).catch(function(){ olSetStatus('<span class="online-dot off"></span>ルームに接続できませんでした。'); });
     }
     function olShowHermitRequest(req){
@@ -4776,6 +4783,42 @@
     })();
 
     /* ================= MISC BINDINGS ================= */
+    function inviteUrlFor(code){
+      var base;
+      if (location.protocol === 'http:' || location.protocol === 'https:') base = location.origin + location.pathname;
+      else base = location.href.split(/[?#]/)[0];
+      return base + '?room=' + encodeURIComponent(code);
+    }
+    function showInviteUrl(){
+      if (!OL.roomCode) return;
+      $('invite-url').value = inviteUrlFor(OL.roomCode);
+      $('invite-row').classList.remove('hidden');
+      try { history.replaceState(null, '', inviteUrlFor(OL.roomCode)); } catch (e) {}
+    }
+    $('btn-copy-invite').addEventListener('click', function(){
+      var url = $('invite-url').value; if (!url) return;
+      var done = function(ok){
+        $('invite-hint').textContent = ok ? '招待URLをコピーしました！友達に送ってね。' : 'コピーできませんでした。URL欄を選択してコピーしてください。';
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(url).then(function(){ done(true); }, function(){ fallbackCopy(); });
+      } else fallbackCopy();
+      function fallbackCopy(){
+        var el = $('invite-url'); el.focus(); el.select();
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+        done(ok);
+      }
+    });
+    /* 招待URL（?room=XXXX）で開いたらコードを自動入力 */
+    (function(){
+      var code = '';
+      try { code = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase(); } catch (e) {}
+      if (!/^[A-Z0-9]{4}$/.test(code)) return;
+      $('join-code').value = code;
+      olSetStatus('<span class="online-dot off"></span>招待URLから来ました（ルーム ' + esc(code) + '）。名前を入力して「参加する」を押してください。');
+      var nameEl = $('online-name'); nameEl.focus();
+      nameEl.addEventListener('keydown', function(e){ if (e.key === 'Enter') $('btn-room-join').click(); });
+    })();
     $('btn-room-create').addEventListener('click', olCreateRoom);
     $('btn-room-join').addEventListener('click', olJoinRoom);
     $('btn-start').addEventListener('click', function(){
