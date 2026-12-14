@@ -67,11 +67,13 @@ svg#board{width:100%;height:auto;display:block}
 .hex.clickable{cursor:pointer;stroke:var(--accent);stroke-width:3;pointer-events:all}
 .hex.current{stroke:var(--gold);stroke-width:4}
 .hex.invest{stroke:var(--accent2);stroke-width:3.5;animation:hexPulse 1.1s ease-in-out infinite}
+.hex.questhex{cursor:pointer;pointer-events:all}
+.hex.questhex:hover,.hex.questhex:focus{stroke:var(--gold);stroke-width:3.5;outline:none}
 @keyframes hexPulse{0%,100%{stroke-opacity:1}50%{stroke-opacity:.3}}
 @media (prefers-reduced-motion: reduce){ .hex.invest{animation:none} }
 .hexmark{font-size:16px;font-weight:800;text-anchor:middle;pointer-events:none;fill:var(--accent);stroke:var(--panel);stroke-width:3.5px;paint-order:stroke}
-.hexlabel{font-size:11px;text-anchor:middle;pointer-events:none;fill:var(--ink)}
-.hexsub{font-size:9px;text-anchor:middle;pointer-events:none;fill:var(--ink)}
+.hexlabel{font-size:11.5px;font-weight:800;text-anchor:middle;pointer-events:none;fill:var(--ink);stroke:var(--panel);stroke-width:3.2px;stroke-linejoin:round;paint-order:stroke}
+.hexsub{font-size:9.5px;font-weight:700;text-anchor:middle;pointer-events:none;fill:var(--ink);stroke:var(--panel);stroke-width:2.6px;stroke-linejoin:round;paint-order:stroke}
 .piece{font-size:12px;text-anchor:middle;pointer-events:none}
 .piecedisc{stroke:var(--panel);stroke-width:2}
 .pieceturn{fill:none;stroke:var(--gold);stroke-width:2.5;animation:hexPulse 1.1s ease-in-out infinite}
@@ -109,14 +111,18 @@ pip{}
 .die.one{color:#3a6ea5}
 #log{height:300px;overflow-y:auto;font-size:.86em;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px}
 #log p{margin:.25em 0}
-#log.sys{color:var(--accent);font-weight:700}
-#log.bad{color:var(--danger);font-weight:700}
-#log.good{color:var(--ok);font-weight:700}
+#log .sys{color:var(--accent);font-weight:700}
+#log .bad{color:var(--danger);font-weight:700}
+#log .good{color:var(--ok);font-weight:700}
+#log p.mine{background:rgba(201,162,39,.18);border-left:3px solid var(--gold);padding:2px 6px;border-radius:4px;font-weight:700}
+.logfilter{display:flex;gap:6px;margin:6px 0}
+.logfilter button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
 .ctl{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .ctl button{flex:1 1 auto}
 .notice{border:2px solid var(--gold);background:var(--panel2);border-radius:10px;padding:10px;margin:10px 0}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:14px}
-.modal.box{background:var(--panel);color:var(--ink);border-radius:14px;max-width:640px;width:100%;max-height:88vh;overflow-y:auto;padding:18px}
+.modal .box{background:var(--panel);color:var(--ink);border:2px solid var(--line);box-shadow:0 12px 40px rgba(0,0,0,.45);border-radius:14px;max-width:640px;width:100%;max-height:88vh;overflow-y:auto;padding:18px}
+.modal .box p{font-size:1.05em;line-height:1.65}
 .modal h2{margin-bottom:8px}
 .modal table{width:100%;border-collapse:collapse;font-size:.88em;margin:6px 0 12px}
 .modal th,.modal td{border:1px solid var(--line);padding:4px 6px;text-align:left}
@@ -344,6 +350,7 @@ footer{color:var(--ink2);font-size:.8em;text-align:center;padding:18px 10px 30px
 </div>
 <div class="card" style="margin-top:12px">
 <h3>記録</h3>
+<div class="logfilter" role="group" aria-label="ログ表示切替"><button type="button" class="small" id="logFilterAll" aria-pressed="true">全員のログ</button><button type="button" class="small" id="logFilterMine" aria-pressed="false">自分のログのみ</button></div>
 <div id="log"></div>
 </div>
 
@@ -1823,12 +1830,53 @@ function showDice(dice, labels, detail){
   $("#diceView").innerHTML = dice.map((d,i)=>`<span class="die ${d===6?"six":d===1?"one":""}">${DFACE[d]}<small>${labels&&labels[i]?labels[i]:""}</small></span>`).join("");
   if(detail!==undefined){ const rd=$("#rollDetail"); if(rd) rd.textContent=detail; }
 }
+let logFilter="all"; // all | mine
+function myPlayer(){ if(!G) return null; return MODE==="online"? G.players[MY.seat] : G.players.find(p=>!p.isCPU); }
+function isMyLog(l){ const me=myPlayer(); return !!(me && me.name && l.msg.includes(me.name)); }
 function renderLog(){
   const el=$("#log"); if(!el||!G) return;
-  el.innerHTML = G.log.map(l=>`<p class="${l.cls}">${esc(l.msg)}</p>`).join("");
+  const rows=G.log.filter(l=>logFilter!=="mine"||isMyLog(l));
+  el.innerHTML = rows.length? rows.map(l=>`<p class="${l.cls}${isMyLog(l)?" mine":""}">${esc(l.msg)}</p>`).join("") : `<p class="kv">自分のログはまだありません。</p>`;
   el.scrollTop = el.scrollHeight;
 }
+function setLogFilter(v){ logFilter=v;
+  const a=$("#logFilterAll"), m=$("#logFilterMine");
+  if(a) a.setAttribute("aria-pressed", v==="all"?"true":"false");
+  if(m) m.setAttribute("aria-pressed", v==="mine"?"true":"false");
+  renderLog();
+}
+$("#logFilterAll").onclick=()=>setLogFilter("all");
+$("#logFilterMine").onclick=()=>setLogFilter("mine");
 function hexPoints(cx,cy,s){ const pts=[]; for(let i=0;i<6;i++){ const a=Math.PI/180*(60*i-30); pts.push((cx+s*Math.cos(a)).toFixed(1)+","+(cy+s*Math.sin(a)).toFixed(1)); } return pts.join(" "); }
+function openQuestDetail(cellId){
+  if(!G) return;
+  const m=G.mountains.find(x=>x.cell===cellId); if(!m) return;
+  const q=m.quest;
+  let body="";
+  if(m.cleared){
+    body=`<h2>⛰ クエスト達成済み</h2><h3>${esc(q.name)}</h3>
+    <p><b>判定：</b>【${STAT_JP[q.stat]}】　<b>難易度：</b>${q.diff}</p>
+    <p>${esc(q.note||"特殊効果なし。")}</p>
+    <p><b>報酬：</b>${m.reward? esc(m.reward.name):"不明"}${m.rewardDone?"（取得済み）":""}</p>
+    ${m.reward? `<p>${esc(m.reward.desc)}</p>`:""}`;
+  } else if(m.revealed){
+    const eff=q.diff-(m.markers||0);
+    const flags=[q.magic?"魔法クエスト":"",q.noCoop?"協力不可":"",q.noMarkers?"達成マーカーを置けない":""].filter(Boolean);
+    body=`<h2>⛰ 山のクエスト</h2><h3>${esc(q.name)}</h3>
+    <p><b>判定：</b>【${STAT_JP[q.stat]}】　<b>難易度：</b>${q.diff}${m.markers? ` → <b>${eff}</b>（達成マーカー${m.markers}個）`:""}</p>
+    <p><b>達成条件：</b>山に隣接して「挑戦」し、参加者の成功数の合計が<b>${eff}以上</b>${q.noCoop?"":"（隣接する仲間の成功数も合算）"}。</p>
+    ${flags.length? `<p><b>種別・制限：</b>${flags.join("／")}</p>`:""}
+    <p><b>特殊効果：</b>${esc(q.note||"特殊効果なし。")}</p>
+    <p><b>報酬：</b>${m.rewardKnown&&m.reward? esc(m.reward.name):"未判明（達成時に判明）"}</p>
+    ${m.rewardKnown&&m.reward? `<p>${esc(m.reward.desc)}</p>`:""}`;
+  } else {
+    body=`<h2>⛰ 山のクエスト</h2><h3>？？？（未公開）</h3>
+    <p>この山のクエストはまだ明らかになっていません。山に隣接してアクション「調査」を行うと公開されます。</p>
+    <p><b>報酬：</b>${m.rewardKnown&&m.reward? esc(m.reward.name):"未判明"}</p>
+    ${m.rewardKnown&&m.reward? `<p>${esc(m.reward.desc)}</p>`:""}`;
+  }
+  showModal(body+`<div class="ctl"><button class="primary" onclick="hideModal()">閉じる</button></div>`);
+}
 function renderBoard(){
   const svg=$("#board"); if(!svg||!G) return;
   const S=31, W=Math.sqrt(3)*S;
@@ -1852,7 +1900,8 @@ function renderBoard(){
     const clickable = G && G.sub==="moving" && driverIsMe() && p && !p.isCPU && ADJ[p.pos].includes(cell.id) && cell.t!=="mountain" && _di>=0 && !wouldStrandOnOccupied(p, cell.id, _di);
     const isCur = p && p.pos===cell.id && G.phase==="adventure";
     const invIdx = m? invList.indexOf(m) : -1;
-    html+=`<polygon class="hex ${clickable?"clickable":""} ${isCur?"current":""} ${invIdx>=0?"invest":""}" data-cell="${cell.id}" points="${hexPoints(cx,cy,S-2)}" fill="${fill}"></polygon>`;
+    const questHex = cell.t==="mountain" && m && !clickable;
+    html+=`<polygon class="hex ${clickable?"clickable":""} ${questHex?"questhex":""} ${isCur?"current":""} ${invIdx>=0?"invest":""}" data-cell="${cell.id}" ${questHex?`tabindex="0" role="button" aria-label="クエストの詳細を見る"`:""} points="${hexPoints(cx,cy,S-2)}" fill="${fill}">${questHex?"<title>クエストの詳細を見る</title>":""}</polygon>`;
     html+=`<text class="hexlabel" x="${cx}" y="${cy-2}">${label}</text>`;
     if(sub) html+=`<text class="hexsub" x="${cx}" y="${cy+11}">${sub}</text>`;
     if(invIdx>=0) html+=`<text class="hexmark" x="${cx}" y="${cy-16}">${INVEST_MARKS[invIdx]}</text>`;
@@ -1874,6 +1923,7 @@ function renderBoard(){
   if(G.phase==="battle"){ html+=`<text x="236" y="118" style="font-size:64px;text-anchor:middle">🐉</text><text class="hexlabel" x="236" y="152">決戦場</text>`; }
   svg.innerHTML=html;
   svg.querySelectorAll(".hex.clickable").forEach(el=>{ el.addEventListener("click",()=>humanMoveTo(el.dataset.cell)); });
+  svg.querySelectorAll(".hex.questhex").forEach(el=>{ el.addEventListener("click",()=>openQuestDetail(el.dataset.cell)); el.addEventListener("keydown",ev=>{ if(ev.key==="Enter"||ev.key===" "){ ev.preventDefault(); openQuestDetail(el.dataset.cell); } }); });
   const lg=$("#boardLegend");
   if(lg) lg.innerHTML = G.players.map(pl=>`<span class="lgchip ${G.turn===pl.seat&&G.phase!=="ended"?"turn":""}"><span class="lgdot" style="background:${seatColor(pl)}"></span>${CHARS[pl.charId].icon} <b>${esc(pl.name)}</b>（${CHARS[pl.charId].name}）＠${pl.dead?"💀 死亡":G.phase==="battle"?"決戦場":CELLMAP[pl.pos].label}${G.turn===pl.seat&&G.phase!=="ended"?" ◀ 手番":""}</span>`).join("");
 }
@@ -2329,6 +2379,7 @@ function watchRoom(){
     const data=snap.val(); if(!data) return;
     ROOM=data.meta||ROOM; membersCache=data.members||{};
     if(data.game){ // ゲーム開始済
+      if(busy && G) return; // 自分が処理中（CPU手番等）は自分のpushのエコーでGを差し替えない。差し替えると処理中のプレイヤー参照が孤立し、コマ位置等が反映されなくなる
       const first = !G;
       G=normalizeGame(data.game); MODE="online";
       const me=G.players.find(p=>p.clientId===MY.clientId); if(me) MY.seat=me.seat;
