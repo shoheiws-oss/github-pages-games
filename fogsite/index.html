@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FOGSITE オンライン（非公式ファン実装）</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<style>
+:root{--bg:#141a1e;--panel:#1e262c;--panel2:#26313a;--ink:#e8e2d4;--mut:#9fb0ad;--acc:#d9a441;--acc2:#4fae9b;--bad:#d96a5a;--room:#3d5a52;--wall:#0c0f11;--line:#3a474f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;line-height:1.55}
+header{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+header h1{font-size:20px;margin:0;letter-spacing:.12em}
+header .sub{color:var(--mut);font-size:12px}
+main{max-width:1060px;margin:0 auto;padding:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.panel h2{font-size:16px;margin:0 0 10px;color:var(--acc)}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--acc)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.primary{background:var(--acc);color:#1c1503;font-weight:700;border-color:var(--acc)}
+button.danger{background:#5a2b24;border-color:var(--bad)}
+button.sel{outline:2px solid var(--acc)}
+input,select{background:#11171b;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:14px}
+label{font-size:13px;color:var(--mut)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.grid-wrap{display:flex;gap:16px;flex-wrap:wrap}
+.board{display:grid;gap:4px}
+.cell{width:56px;height:56px;border-radius:8px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:22px;position:relative;user-select:none;background:#222b31}
+.cell.room{background:var(--room)}
+.cell.wall{background:var(--wall);color:#556}
+.cell.unknown{background:#222b31;color:#445}
+.cell.clickable{cursor:pointer}
+.cell.clickable:hover{outline:2px solid var(--acc)}
+.cell .tag{position:absolute;bottom:2px;right:4px;font-size:10px;color:#cfd8d2}
+.cell .piece{position:absolute;top:1px;left:3px;font-size:15px}
+@media(max-width:560px){.cell{width:15vw;height:15vw;max-width:60px;max-height:60px;font-size:18px}}
+.stackbar{display:flex;gap:6px;flex-wrap:wrap}
+.stack{background:#11171b;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px}
+.stack.cur{border-color:var(--acc);color:var(--acc)}
+.card{display:inline-block;background:#2b2417;border:1px solid var(--acc);border-radius:10px;padding:8px 10px;margin:4px;max-width:230px;vertical-align:top}
+.card b{color:var(--acc);font-size:14px}
+.card p{margin:4px 0 8px;font-size:12px;color:var(--mut)}
+#log{max-height:260px;overflow:auto;font-size:13px;background:#11171b;border:1px solid var(--line);border-radius:8px;padding:10px}
+#log div{padding:2px 0;border-bottom:1px dashed #2a343b}
+.err{color:var(--bad);font-size:13px}
+.ok{color:var(--acc2);font-size:13px}
+.warn{color:var(--acc);font-size:13px}
+.big{font-size:18px;font-weight:700}
+.hidden{display:none!important}
+#curtain{position:fixed;inset:0;background:rgba(8,10,12,.97);z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:20px}
+.dirgrid{display:grid;grid-template-columns:repeat(3,52px);gap:4px}
+.dirgrid button{height:48px;font-size:18px;padding:0}
+details{font-size:13px;color:var(--mut)}
+summary{cursor:pointer;color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <h1>FOGSITE</h1>
+  <span class="sub">オンライン版・骨格実装（非公式ファン実装／盤面・カードは自前デザイン）</span>
+  <span class="sub" id="modeLabel"></span>
+</header>
+<main>
+
+<section id="scr-home" class="panel">
+  <h2>遊び方を選ぶ</h2>
+  <div class="row">
+    <button class="primary" id="btnLocal">ローカル（1台で役割切替）</button>
+    <button id="btnOnline">オンライン（部屋コード）</button>
+  </div>
+  <details>
+    <summary>ルール概要</summary>
+    <p>ガーディアン1人が5×5の迷宮を秘密に作り、調査隊（2〜3体。2人プレイ時は1人が2体を担当）がマッピングしながら全員同じマスに集まって「脱出」を宣言できれば調査隊の勝ち。宣言時に1人でも違うマスにいる／制限時間（地図タイル）が尽きればガーディアンの勝ち。</p>
+    <p>手番はガーディアン先攻で、ガーディアン→調査隊全員（行動順は毎回自由に決められる）→ガーディアン→…と進む。迷宮の内壁は6マス以上。調査隊は「探索」（隣のマスが部屋か壁か判定、地図タイル1枚消費。壁ならコマが倒れて探索・移動不可、使用/譲渡は可）「移動」（既知の部屋へ自由に）「遺物カード使用/譲渡（手番中1回）」ができる。ガーディアンは直進を1回（山が1つ尽きるごとに+1回、最高3回）行い、移動経路にターゲットがいれば攻撃となり、経路上の調査隊1体につき地図タイル3枚が右端の山から回収される（誰が攻撃されたかは調査隊には分からない）。壁探索で発掘タイルが尽きると遺物カードを獲得。全員の手番終了後に脱出宣言の機会がある。</p>
+  </details>
+</section>
+
+<section id="scr-local" class="panel hidden">
+  <h2>ローカル対戦の設定</h2>
+  <div class="row">
+    <label>調査隊のコマ数
+      <select id="localCount"><option value="2" selected>2人</option><option value="3">3人</option></select>
+    </label>
+  </div>
+  <div id="configArea"></div>
+  <div class="row"><button class="primary" id="btnLocalStart">迷宮作成へ</button>
+  <button id="btnBackHome1">戻る</button></div>
+</section>
+
+<section id="scr-online" class="panel hidden">
+  <h2>オンライン対戦</h2>
+  <div class="row"><label>名前 <input id="onName" value="プレイヤー" maxlength="12"></label></div>
+  <div class="row">
+    <label>調査隊のコマ数
+      <select id="onCount"><option value="2" selected>2人</option><option value="3">3人</option></select>
+    </label>
+    <button class="primary" id="btnCreate">部屋を作る</button>
+  </div>
+  <div class="row">
+    <label>部屋コード <input id="onCode" maxlength="4" style="text-transform:uppercase;width:90px"></label>
+    <button id="btnJoin">部屋に入る</button>
+    <button id="btnBackHome2">戻る</button>
+  </div>
+  <div id="onStatus" class="warn"></div>
+  <div id="lobbyArea" class="hidden">
+    <p>部屋コード: <span class="big" id="lobbyCode"></span>　このコードを仲間に伝えてください。</p>
+    <div class="row">
+      <label style="flex:1">招待URL <input id="inviteUrl" readonly style="width:min(420px,90%)"></label>
+      <button id="btnCopyInvite">招待URLをコピー</button>
+    </div>
+    <p class="warn" id="inviteHint">招待URLを開くと、部屋コード入力なしでこの部屋に入れます。</p>
+    <div id="seatArea"></div>
+    <div class="row"><button class="primary" id="btnOnlineStart">ゲーム開始（ホストのみ）</button></div>
+    <p class="warn" id="lobbyMsg"></p>
+  </div>
+</section>
+
+<section id="scr-setup" class="panel hidden">
+  <h2>ガーディアン：迷宮作成（調査隊に見せないでください）</h2>
+  <div class="row" id="toolArea"></div>
+  <div class="grid-wrap">
+    <div class="board" id="setupBoard" style="grid-template-columns:repeat(5,auto)"></div>
+    <div>
+      <div id="setupCheck"></div>
+      <div class="row">
+        <button id="btnSampleMaze">サンプル迷宮を自動生成</button>
+        <button id="btnClearMaze">全て部屋に戻す</button>
+      </div>
+      <div class="row"><button class="primary" id="btnStartGame">この迷宮で開始</button></div>
+      <p class="warn" id="setupWait"></p>
+    </div>
+  </div>
+</section>
+
+<section id="scr-game" class="hidden">
+  <div class="panel">
+    <div class="row" style="justify-content:space-between">
+      <span class="big" id="turnLabel"></span>
+      <span id="viewLabel"></span>
+    </div>
+    <div class="row" id="roleSwitch"></div>
+    <div class="stackbar" id="stackArea"></div>
+    <div id="noticeArea" class="warn"></div>
+  </div>
+  <div class="grid-wrap">
+    <div class="panel" style="flex:1;min-width:300px">
+      <h2 id="boardTitle">盤面</h2>
+      <div class="board" id="gameBoard"></div>
+      <p id="boardNote" style="color:var(--mut);font-size:12px"></p>
+    </div>
+    <div class="panel" style="flex:1;min-width:300px">
+      <h2>アクション</h2>
+      <div id="actionArea"></div>
+      <h2 style="margin-top:16px">手札（遺物カード）</h2>
+      <div id="handArea"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>ログ</h2>
+    <div id="log"></div>
+    <div class="row"><button id="btnReset">最初に戻る</button></div>
+  </div>
+</section>
+
+</main>
+<div id="curtain" class="hidden">
+  <div class="big" id="curtainText"></div>
+  <button class="primary" id="btnCurtain">画面を表示する</button>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   FOGSITE オンライン版 骨格実装
+   - ルールの仕組みのみ実装。画像・カード文面は使用していない。
+   - 不確かなルール細部は DEFAULT_CONFIG / 設定UI に切り出してある（README参照）。
+   ============================================================ */
+const W=5,H=5;
+const DIRS={N:{dx:0,dy:-1,label:"北"},E:{dx:1,dy:0,label:"東"},S:{dx:0,dy:1,label:"南"},W:{dx:-1,dy:0,label:"西"}};
+const EXPLORER_COLORS=["赤","青","緑"];
+const EXPLORER_ICONS=["🔴","🔵","🟢"];
+
+/* 3rd Edition Manual ver.2.0 で確定した値 */
+const DEFAULT_CONFIG={
+  stacksByCount:{2:[10,10,20],3:[15,15,20]}, // 調査隊2体/3体、山は3つ
+  initialHand:1,
+  relicCopies:1,          // 遺物カード13枚（13種×1）
+  excavationTiles:4,      // 発掘タイル4枚。壁探索で1枚ずつ除き、最後で遺物獲得＆リセット
+  attackTiles:3,          // 攻撃: 経路上の侵入者1体につき3枚（右端の山から）
+  guardianBaseMoves:1,    // 直進回数。山が1つ尽きるごとに+1、最高3回
+  guardianMaxMoves:3,
+  minWalls:6,
+  closenessNear:2,        // 以下はマニュアルに記載なし（カード面の仕様が未確認）
+  closenessMid:4
+};
+
+const RELICS=[
+ {id:"tablet",   name:"共鳴する石版", desc:"ガーディアンまでの最短歩数を知る。"},
+ {id:"needle",   name:"石造の長針",   desc:"ガーディアンのいる方角を知る。"},
+ {id:"shard",    name:"脈打つ石片",   desc:"ガーディアンの近さ（近い/中/遠い）を知る。"},
+ {id:"sage",     name:"賢者のささやき",desc:"最も近い仲間までの最短歩数を知る。"},
+ {id:"staff",    name:"導きの杖",     desc:"最も近い仲間のいる方角を知る。"},
+ {id:"conductor",name:"思念伝導体",   desc:"最も近い仲間の近さ（近い/中/遠い）を知る。"},
+ {id:"lightning",name:"雷光結晶",     desc:"隣接する未探索マスに通路（部屋）があるか知る。"},
+ {id:"mask",     name:"水晶仮面",     desc:"同じ行・同じ列にある部屋の数を知る。"},
+ {id:"magnet",   name:"黄金磁石",     desc:"周囲8マスにある壁の数を知る。"},
+ {id:"club",     name:"錆びない鈍器", desc:"指定した方向の壁が内壁か外壁か知る。"},
+ {id:"chair",    name:"時を遡る椅子", desc:"自分の手番の後に、もう一度自分の手番を行う。"},
+ {id:"disc",     name:"冷たい音盤",   desc:"仲間1人に、自分の手番の後の追加手番を与える。"},
+ {id:"coffin",  name:"再生の棺",     desc:"使用済みの遺物カード1枚を手札に戻す。"}
+];
+const RELIC_BY_ID={}; RELICS.forEach(r=>RELIC_BY_ID[r.id]=r);
+
+/* ---------- 純粋ロジック ---------- */
+function idx(x,y){return y*W+x;}
+function inBoard(x,y){return x>=0&&x<W&&y>=0&&y<H;}
+function isRoom(maze,x,y){return inBoard(x,y)&&maze[idx(x,y)].type==="room";}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));const t=a[i];a[i]=a[j];a[j]=t;}return a;}
+
+function validateMaze(maze,nExplorers,config){
+  const errors=[],warnings=[];
+  const starts={}; let guardianStart=null;
+  maze.forEach((c,i)=>{const x=i%W,y=(i/W)|0;
+    if(c.start!==null&&c.start!==undefined){ if(starts[c.start])errors.push("スタート"+EXPLORER_COLORS[c.start]+"が複数あります"); starts[c.start]={x,y}; }
+    if(c.guardian){ if(guardianStart)errors.push("ガーディアン開始位置が複数あります"); guardianStart={x,y}; }
+  });
+  for(let i=0;i<nExplorers;i++) if(!starts[i]) errors.push("スタート"+EXPLORER_COLORS[i]+"が未配置です");
+  const sp=Object.values(starts);
+  for(let i=0;i<sp.length;i++)for(let j=i+1;j<sp.length;j++)
+    if(Math.abs(sp[i].x-sp[j].x)+Math.abs(sp[i].y-sp[j].y)<=1) errors.push("スタート同士が隣接しています");
+  if(!guardianStart) errors.push("ガーディアン開始位置が未配置です");
+  else if(!sp.some(s=>s.x===guardianStart.x&&s.y===guardianStart.y))
+    errors.push("ガーディアン開始位置は調査隊のスタートと同じマスにしてください");
+  const rooms=[]; maze.forEach((c,i)=>{if(c.type==="room")rooms.push(i);});
+  if(rooms.length){
+    const seen=new Set([rooms[0]]); const q=[rooms[0]];
+    while(q.length){const i=q.pop(),x=i%W,y=(i/W)|0;
+      for(const d of Object.values(DIRS)){const nx=x+d.dx,ny=y+d.dy;
+        if(isRoom(maze,nx,ny)&&!seen.has(idx(nx,ny))){seen.add(idx(nx,ny));q.push(idx(nx,ny));}}}
+    if(seen.size!==rooms.length) errors.push("壁で閉ざされた部屋があります（全ての部屋をひと繋がりに）");
+  }
+  const walls=maze.filter(c=>c.type==="wall").length;
+  const minWalls=(config&&config.minWalls!==undefined)?config.minWalls:6;
+  if(walls<minWalls)
+    errors.push("内壁は"+minWalls+"マス以上必要です（現在"+walls+"枚）");
+  return {errors,warnings,starts,guardianStart};
+}
+
+function bfsDist(maze,from,to){
+  if(from.x===to.x&&from.y===to.y)return 0;
+  const dist=new Map([[idx(from.x,from.y),0]]); const q=[from];
+  while(q.length){const cur=q.shift(),d=dist.get(idx(cur.x,cur.y));
+    for(const dir of Object.values(DIRS)){const nx=cur.x+dir.dx,ny=cur.y+dir.dy;
+      if(isRoom(maze,nx,ny)&&!dist.has(idx(nx,ny))){
+        if(nx===to.x&&ny===to.y)return d+1;
+        dist.set(idx(nx,ny),d+1);q.push({x:nx,y:ny});}}}
+  return Infinity;
+}
+function directionLabel(from,to){
+  const dx=Math.sign(to.x-from.x),dy=Math.sign(to.y-from.y);
+  if(dx===0&&dy===0)return "同じマス";
+  const v=dy<0?"北":dy>0?"南":"", h=dx<0?"西":dx>0?"東":"";
+  return v+h;
+}
+function closenessLabel(dist,config){
+  if(dist===0)return "同じマス";
+  if(dist<=config.closenessNear)return "近い";
+  if(dist<=config.closenessMid)return "中くらい";
+  return "遠い";
+}
+// 直進できる回数: 基本1回、地図タイルの山が1つ尽きるごとに+1（最高3回）
+function guardianMoveCount(state){
+  const depleted=state.stacks.filter(v=>v<=0).length;
+  return Math.min(state.config.guardianMaxMoves,state.config.guardianBaseMoves+depleted);
+}
+function guardianRange(state){return guardianMoveCount(state);} // 互換用
+// 1回の直進で到達できるマス（距離制限なし、壁の手前まで）
+function guardianMoves(state){
+  const g=state.guardian,out=[];
+  for(const name of Object.keys(DIRS)){const d=DIRS[name];const path=[];
+    for(let s=1;;s++){const x=g.x+d.dx*s,y=g.y+d.dy*s;
+      if(!isRoom(state.maze,x,y))break;
+      path.push({x,y}); out.push({x,y,dir:name,path:path.slice()});}
+  }
+  return out;
+}
+function sampleMaze(nExplorers,config){
+  for(let attempt=0;attempt<500;attempt++){
+    const maze=Array.from({length:W*H},()=>({type:"room",start:null,guardian:false}));
+    const cells=shuffle([...Array(W*H).keys()]);
+    const minWalls=(config&&config.minWalls!==undefined)?config.minWalls:6;
+    const wallCount=minWalls+Math.floor(Math.random()*3); // 6〜8枚
+    for(let i=0;i<wallCount;i++) maze[cells[i]].type="wall";
+    const roomCells=shuffle(cells.slice(wallCount));
+    const starts=[];
+    for(const ci of roomCells){
+      const x=ci%W,y=(ci/W)|0;
+      if(starts.every(s=>Math.abs(s.x-x)+Math.abs(s.y-y)>1)){starts.push({x,y});if(starts.length===nExplorers)break;}
+    }
+    if(starts.length<nExplorers)continue;
+    starts.forEach((s,i)=>maze[idx(s.x,s.y)].start=i);
+    maze[idx(starts[0].x,starts[0].y)].guardian=true;
+    if(validateMaze(maze,nExplorers,config).errors.length===0)return maze;
+  }
+  return null;
+}
+
+/* ---------- ゲーム状態と進行 ---------- */
+function log(state,text,vis){ state.log.push({text,vis:vis||"all"}); if(state.log.length>300)state.log.shift(); }
+function totalTiles(state){return state.stacks.reduce((a,b)=>a+b,0);}
+
+function newGame(maze,nExplorers,config){
+  const v=validateMaze(maze,nExplorers,config);
+  const deck=[];
+  for(let c=0;c<config.relicCopies;c++) RELICS.forEach(r=>deck.push(r.id));
+  shuffle(deck);
+  const explorers=[],hands=[],mappings=[];
+  for(let i=0;i<nExplorers;i++){
+    explorers.push({x:v.starts[i].x,y:v.starts[i].y});
+    hands.push(deck.splice(0,config.initialHand));
+    mappings.push({"0,0":"room"});
+  }
+  const state={
+    version:1, phase:"play", nExplorers, config:JSON.parse(JSON.stringify(config)),
+    maze:JSON.parse(JSON.stringify(maze)),
+    guardian:{x:v.guardianStart.x,y:v.guardianStart.y},
+    explorers, hands, mappings,
+    relPos:explorers.map(()=>({x:0,y:0})),
+    deck, usedRelics:[],
+    stacks:config.stacksByCount[nExplorers].slice(),
+    excavation:config.excavationTiles,
+    // ターゲット: ガーディアンと同マスの調査隊のみ非ターゲット、他はターゲット
+    targets:explorers.map(e=>!(e.x===v.guardianStart.x&&e.y===v.guardianStart.y)),
+    fallen:explorers.map(()=>false),
+    turn:{side:"guardian",explorer:-1,relicUsed:false,pendingMove:null,extra:false,
+      guardianMovesLeft:0,guardianPath:[]},
+    actedExplorers:[], extraQueue:[],
+    winner:null,endReason:"",log:[],notice:""
+  };
+  state.turn.guardianMovesLeft=guardianMoveCount(state);
+  log(state,"ゲーム開始。ガーディアンの手番です。");
+  return state;
+}
+
+function drawRelic(state,explorerIdx){
+  if(state.deck.length===0)return null; // 山札切れ時の扱いはマニュアル未記載
+  const card=state.deck.pop();
+  state.hands[explorerIdx].push(card);
+  log(state,"調査隊"+EXPLORER_COLORS[explorerIdx]+"が遺物カードを1枚獲得しました。","explorers");
+  log(state,"調査隊"+EXPLORER_COLORS[explorerIdx]+"が遺物カード「"+RELIC_BY_ID[card].name+"」を獲得しました。",explorerIdx);
+  return card;
+}
+
+// 地図タイルを n 枚消費。side="left"（探索）/"right"（攻撃回収）。
+// 遺物獲得は山の最後ではなく発掘タイル経由（doExplore参照）。
+// 時間切れ判定はマニュアル通り「攻撃後」と「全員手番終了後」のみ（ここでは行わない）。
+function consumeTiles(state,n,side){
+  let left=n;
+  while(left>0&&totalTiles(state)>0){
+    let si;
+    if(side==="right"){ si=state.stacks.length-1; while(si>=0&&state.stacks[si]<=0)si--; }
+    else si=state.stacks.findIndex(v=>v>0);
+    if(si<0)break;
+    state.stacks[si]--; left--;
+    if(state.stacks[si]===0)
+      log(state,"地図タイルの山"+(si+1)+"が尽きました。ガーディアンの直進回数が増えます。");
+  }
+}
+function checkTimeout(state){
+  if(totalTiles(state)<=0&&!state.winner){
+    state.winner="guardian"; state.endReason="制限時間切れ（地図タイルが全て無くなった）";
+    log(state,"地図タイルが尽きました。ガーディアンの勝利です。");
+    return true;
+  }
+  return false;
+}
+
+function startExplorerTurn(state,i,extra){
+  state.turn={side:"explorer",explorer:i,relicUsed:false,pendingMove:null,extra:!!extra,guardianMovesLeft:0,guardianPath:[]};
+  log(state,"調査隊"+EXPLORER_COLORS[i]+"の手番です。"+(extra?"（追加手番）":""));
+}
+// まだ行動していない調査隊の一覧
+function remainingExplorers(state){
+  const acted=state.actedExplorers||[];
+  const out=[];
+  for(let i=0;i<state.nExplorers;i++) if(!acted.includes(i)) out.push(i);
+  return out;
+}
+// 調査隊フェイズで、次に行動する調査隊を選ぶ（順番は毎回自由）
+function chooseExplorer(state,i){
+  if(state.winner||state.turn.side!=="choose")
+    return {ok:false,msg:"今は行動する調査隊を選ぶ段階ではありません"};
+  if(!remainingExplorers(state).includes(i))
+    return {ok:false,msg:"その調査隊はこのラウンドで既に行動済みです"};
+  startExplorerTurn(state,i,false);
+  return {ok:true};
+}
+function endExplorerTurn(state){
+  if(state.winner)return;
+  if(!Array.isArray(state.actedExplorers))state.actedExplorers=[];
+  if(!Array.isArray(state.extraQueue))state.extraQueue=[];
+  if(!Array.isArray(state.fallen))state.fallen=state.explorers.map(()=>false);
+  const cur=state.turn.explorer;
+  if(cur>=0)state.fallen[cur]=true; // 手番終了でコマを倒す
+  if(!state.turn.extra&&cur>=0&&!state.actedExplorers.includes(cur))
+    state.actedExplorers.push(cur);
+  if(state.extraQueue.length){
+    const next=state.extraQueue.shift();
+    state.fallen[next]=false;
+    log(state,"追加手番が発生しました。");
+    startExplorerTurn(state,next,true); return;
+  }
+  if(remainingExplorers(state).length===0){
+    // 全員の手番終了: まず時間切れ確認、残っていれば脱出宣言の機会
+    if(checkTimeout(state))return;
+    state.turn={side:"escape",explorer:-1,relicUsed:false,pendingMove:null,extra:false,guardianMovesLeft:0,guardianPath:[]};
+    log(state,"調査隊全員の手番が終了しました。全員が同じマスに集まっていると推理できれば、1度だけ「脱出」を宣言できます。","explorers");
+  }else{
+    state.turn={side:"choose",explorer:-1,relicUsed:false,pendingMove:null,extra:false,guardianMovesLeft:0,guardianPath:[]};
+    log(state,"次に行動する調査隊を選んでください（残り: "+
+      remainingExplorers(state).map(i=>EXPLORER_COLORS[i]).join("・")+"）。","explorers");
+  }
+}
+// 脱出を宣言しない場合: 全員のコマを起こしてガーディアンの手番へ
+function declineEscape(state){
+  if(state.winner||state.turn.side!=="escape")return {ok:false,msg:"脱出宣言の段階ではありません"};
+  state.fallen=state.explorers.map(()=>false);
+  state.actedExplorers=[];
+  state.turn={side:"guardian",explorer:-1,relicUsed:false,pendingMove:null,extra:false,
+    guardianMovesLeft:guardianMoveCount(state),guardianPath:[]};
+  log(state,"脱出は宣言されませんでした。ガーディアンの手番です。");
+  return {ok:true};
+}
+function endGuardianTurn(state){
+  if(state.winner)return;
+  state.actedExplorers=[];
+  state.fallen=state.explorers.map(()=>false);
+  state.turn={side:"choose",explorer:-1,relicUsed:false,pendingMove:null,extra:false,guardianMovesLeft:0,guardianPath:[]};
+  log(state,"調査隊の手番です。行動する調査隊を選んでください（順番は自由）。","explorers");
+}
+// Firebase RTDB は空配列・null を保存しないため、受信時に欠けた項目を補う
+function normalizeState(state){
+  if(!state)return state;
+  if(!Array.isArray(state.actedExplorers))state.actedExplorers=[];
+  if(!Array.isArray(state.extraQueue))state.extraQueue=[];
+  if(!Array.isArray(state.deck))state.deck=[];
+  if(!Array.isArray(state.usedRelics))state.usedRelics=[];
+  if(!Array.isArray(state.log))state.log=[];
+  if(!Array.isArray(state.targets)&&state.explorers)state.targets=state.explorers.map(()=>true);
+  if(!Array.isArray(state.fallen)&&state.explorers)state.fallen=state.explorers.map(()=>false);
+  if(state.excavation===undefined)state.excavation=4;
+  if(state.turn){
+    if(state.turn.explorer===undefined||state.turn.explorer===null)state.turn.explorer=-1;
+    if(state.turn.pendingMove===undefined)state.turn.pendingMove=null;
+    if(state.turn.extra===undefined)state.turn.extra=false;
+    if(state.turn.relicUsed===undefined)state.turn.relicUsed=false;
+    if(state.turn.guardianMovesLeft===undefined)state.turn.guardianMovesLeft=0;
+    if(!Array.isArray(state.turn.guardianPath))state.turn.guardianPath=[];
+  }
+  return state;
+}
+
+// ガーディアン移動。1回の直進ごとに呼ぶ。dest=null は移動終了（攻撃判定へ）。
+// 移動経路はこの手番に通過/停止した道エリア（始点は含まない）。
+// 経路にターゲットが1体以上いる場合のみ攻撃: 経路上の全調査隊×3枚を右端の山から回収。
+// 攻撃後は切替（攻撃した→非ターゲット、していない→ターゲット。全員攻撃時は切替なし）。
+function doGuardianMove(state,dest){
+  if(state.winner||state.turn.side!=="guardian")return {ok:false,msg:"ガーディアンの手番ではありません"};
+  if(dest){
+    if(state.turn.guardianMovesLeft<=0)return {ok:false,msg:"直進回数を使い切りました"};
+    const mv=guardianMoves(state).find(m=>m.x===dest.x&&m.y===dest.y);
+    if(!mv)return {ok:false,msg:"そのマスへは移動できません"};
+    mv.path.forEach(p=>{if(!state.turn.guardianPath.some(q=>q.x===p.x&&q.y===p.y))state.turn.guardianPath.push(p);});
+    state.guardian={x:dest.x,y:dest.y};
+    state.turn.guardianMovesLeft--;
+    log(state,"ガーディアンが移動しました（残り直進"+state.turn.guardianMovesLeft+"回）。","guardian");
+    return {ok:true,moved:true,movesLeft:state.turn.guardianMovesLeft};
+  }
+  const path=state.turn.guardianPath||[];
+  const hit=[];
+  state.explorers.forEach((e,i)=>{ if(path.some(p=>p.x===e.x&&p.y===e.y)) hit.push(i); });
+  const targetHit=hit.some(i=>state.targets[i]);
+  if(targetHit){
+    const tiles=hit.length*state.config.attackTiles;
+    log(state,"ガーディアンの攻撃！ 地図タイル"+tiles+"枚が回収されました。（誰が攻撃されたかは分かりません）");
+    log(state,"攻撃対象: "+hit.map(i=>"調査隊"+EXPLORER_COLORS[i]).join("、"),"guardian");
+    state.notice="ガーディアンの攻撃！ 地図タイル"+tiles+"枚回収";
+    consumeTiles(state,tiles,"right");
+    if(checkTimeout(state))return {ok:true,hit};
+    if(hit.length<state.nExplorers){
+      state.targets=state.explorers.map((_,i)=>!hit.includes(i));
+      log(state,"ターゲットが切り替わりました。","guardian");
+    }
+  }else{
+    log(state,"ガーディアンの手番が終了しました（攻撃なし）。","explorers");
+  }
+  endGuardianTurn(state);
+  return {ok:true,hit:targetHit?hit:[]};
+}
+
+// 調査隊の探索。部屋なら pendingMove に入り、移動するか選ぶ。壁なら手番終了。
+function doExplore(state,i,dirName){
+  if(state.winner||state.turn.side!=="explorer"||state.turn.explorer!==i)
+    return {ok:false,msg:"あなたの手番ではありません"};
+  if(state.turn.pendingMove)return {ok:false,msg:"先に移動するか留まるか決めてください"};
+  if(state.fallen&&state.fallen[i])return {ok:false,msg:"コマが倒れているため探索できません"};
+  const d=DIRS[dirName],pos=state.explorers[i],rel=state.relPos[i];
+  const tx=pos.x+d.dx,ty=pos.y+d.dy,rx=rel.x+d.dx,ry=rel.y+d.dy;
+  const room=isRoom(state.maze,tx,ty);
+  state.mappings[i][rx+","+ry]=room?"room":"wall";
+  consumeTiles(state,1,"left"); // 探索では左端の山から1枚獲得して設置
+  if(totalTiles(state)<=0)log(state,"地図タイルが尽きました。全員の手番終了後に判定します。","explorers");
+  if(room){
+    log(state,"調査隊"+EXPLORER_COLORS[i]+"が"+d.label+"を探索し、通路を発見しました。","explorers");
+    state.turn.pendingMove={x:tx,y:ty,rx,ry};
+  }else{
+    state.fallen[i]=true; // 壁でコマが倒れる（探索・移動不可、使用/譲渡は可）
+    log(state,"調査隊"+EXPLORER_COLORS[i]+"が"+d.label+"を探索しましたが壁でした。コマが倒れました。","explorers");
+    state.notice="壁でした。コマが倒れました";
+    // 発掘タイルを1枚除く。最後の1枚なら遺物カード獲得＆発掘タイルを再配置
+    state.excavation--;
+    if(state.excavation<=0){
+      state.excavation=state.config.excavationTiles;
+      drawRelic(state,i);
+    }
+  }
+  return {ok:true,room};
+}
+function resolvePendingMove(state,i,move){
+  const p=state.turn.pendingMove;
+  if(!p||state.turn.explorer!==i)return {ok:false};
+  if(move){ state.explorers[i]={x:p.x,y:p.y}; state.relPos[i]={x:p.rx,y:p.ry};
+    log(state,"調査隊"+EXPLORER_COLORS[i]+"が発見した通路へ進みました。","explorers"); }
+  state.turn.pendingMove=null;
+  return {ok:true};
+}
+// 既知の部屋（マッピング上つながっている部屋）への自由移動
+function doFreeMove(state,i,rx,ry){
+  if(state.winner||state.turn.side!=="explorer"||state.turn.explorer!==i)return {ok:false,msg:"あなたの手番ではありません"};
+  if(state.turn.pendingMove)return {ok:false,msg:"先に移動するか留まるか決めてください"};
+  if(state.fallen&&state.fallen[i])return {ok:false,msg:"コマが倒れているため移動できません"};
+  const map=state.mappings[i];
+  if(map[rx+","+ry]!=="room")return {ok:false,msg:"既知の部屋ではありません"};
+  // マッピング上の到達可能性
+  const start=state.relPos[i],seen=new Set([start.x+","+start.y]),q=[start];
+  while(q.length){const cur=q.shift();
+    for(const d of Object.values(DIRS)){const nx=cur.x+d.dx,ny=cur.y+d.dy,k=nx+","+ny;
+      if(map[k]==="room"&&!seen.has(k)){seen.add(k);q.push({x:nx,y:ny});}}}
+  if(!seen.has(rx+","+ry))return {ok:false,msg:"その部屋へは既知の通路でつながっていません"};
+  const dx=rx-start.x,dy=ry-start.y;
+  state.explorers[i]={x:state.explorers[i].x+dx,y:state.explorers[i].y+dy};
+  state.relPos[i]={x:rx,y:ry};
+  log(state,"調査隊"+EXPLORER_COLORS[i]+"が既知の通路を移動しました。","explorers");
+  return {ok:true};
+}
+function declareEscape(state,i){
+  if(state.winner)return {ok:false};
+  if(state.turn.side!=="escape")return {ok:false,msg:"脱出宣言は全員の手番終了後のみ可能です"};
+  const p=state.explorers[0];
+  const all=state.explorers.every(e=>e.x===p.x&&e.y===p.y);
+  if(all){state.winner="explorers";state.endReason="全員が同じマスに集合して脱出成功";}
+  else{state.winner="guardian";state.endReason="脱出宣言時に全員が同じマスにいなかった";}
+  log(state,"調査隊が脱出を宣言しました。結果: "+state.endReason);
+  return {ok:true,success:all};
+}
+function nearestAlly(state,i){
+  let best=null,bestD=Infinity;
+  state.explorers.forEach((e,j)=>{if(j===i)return;
+    const d=bfsDist(state.maze,state.explorers[i],e);
+    if(d<bestD){bestD=d;best=j;}});
+  return best===null?null:{index:best,dist:bestD};
+}
+// 遺物カード使用。opts: {dir, ally, cardId(回収対象)}
+function useRelic(state,i,cardId,opts){
+  opts=opts||{};
+  if(state.winner||state.turn.side!=="explorer"||state.turn.explorer!==i)
+    return {ok:false,msg:"あなたの手番ではありません"};
+  if(state.turn.relicUsed)return {ok:false,msg:"遺物カードの使用/譲渡は手番中1回までです"};
+  const hi=state.hands[i].indexOf(cardId);
+  if(hi<0)return {ok:false,msg:"そのカードを持っていません"};
+  const me=state.explorers[i],g=state.guardian,cfg=state.config;
+  let result="";
+  switch(cardId){
+    case "tablet": result="ガーディアンまでの最短歩数は "+bfsDist(state.maze,me,g)+" 歩です。"; break;
+    case "needle": result="ガーディアンは "+directionLabel(me,g)+" の方角にいます。"; break;
+    case "shard": result="ガーディアンの近さ: "+closenessLabel(bfsDist(state.maze,me,g),cfg); break;
+    case "sage": {const a=nearestAlly(state,i); if(!a)return{ok:false,msg:"仲間がいません"};
+      result="最も近い仲間（"+EXPLORER_COLORS[a.index]+"）までの最短歩数は "+a.dist+" 歩です。"; break;}
+    case "staff": {const a=nearestAlly(state,i); if(!a)return{ok:false,msg:"仲間がいません"};
+      result="最も近い仲間（"+EXPLORER_COLORS[a.index]+"）は "+directionLabel(me,state.explorers[a.index])+" の方角にいます。"; break;}
+    case "conductor": {const a=nearestAlly(state,i); if(!a)return{ok:false,msg:"仲間がいません"};
+      result="最も近い仲間（"+EXPLORER_COLORS[a.index]+"）の近さ: "+closenessLabel(a.dist,cfg); break;}
+    case "lightning": {
+      const rel=state.relPos[i]; let found=false;
+      for(const d of Object.values(DIRS)){
+        const k=(rel.x+d.dx)+","+(rel.y+d.dy);
+        if(!state.mappings[i][k]&&isRoom(state.maze,me.x+d.dx,me.y+d.dy))found=true;
+      }
+      result=found?"隣接する未探索マスに通路があります。":"隣接する未探索マスに通路はありません。"; break;}
+    case "mask": {
+      let cnt=0;
+      for(let x=0;x<W;x++)if(x!==me.x&&isRoom(state.maze,x,me.y))cnt++;
+      for(let y=0;y<H;y++)if(y!==me.y&&isRoom(state.maze,me.x,y))cnt++;
+      result="同じ行・同じ列にある部屋は合計 "+cnt+" マスです（現在地を除く）。"; break;}
+    case "magnet": {
+      let cnt=0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        if(dx===0&&dy===0)continue;
+        if(!isRoom(state.maze,me.x+dx,me.y+dy))cnt++;
+      }
+      result="周囲8マスのうち壁は "+cnt+" マスです（盤外含む）。"; break;}
+    case "club": {
+      if(!opts.dir)return {ok:false,msg:"方向を指定してください",needDir:true};
+      const d=DIRS[opts.dir],tx=me.x+d.dx,ty=me.y+d.dy;
+      if(isRoom(state.maze,tx,ty))result=d.label+"は壁ではなく通路です。";
+      else result=d.label+"の壁は "+(inBoard(tx,ty)?"内壁":"外壁")+" です。";
+      break;}
+    case "chair": state.extraQueue.push(i); result="手番終了後、もう一度自分の手番を行います。"; break;
+    case "disc": {
+      if(opts.ally===undefined||opts.ally===i)return {ok:false,msg:"仲間を指定してください",needAlly:true};
+      state.extraQueue.push(opts.ally);
+      result="調査隊"+EXPLORER_COLORS[opts.ally]+"に追加手番を与えます。"; break;}
+    case "coffin": {
+      if(state.usedRelics.length===0)return {ok:false,msg:"使用済みの遺物カードがありません"};
+      if(!opts.cardId)return {ok:false,msg:"回収するカードを指定してください",needCard:true,used:state.usedRelics.slice()};
+      const ui=state.usedRelics.indexOf(opts.cardId);
+      if(ui<0)return {ok:false,msg:"そのカードは使用済みにありません"};
+      state.usedRelics.splice(ui,1);
+      state.hands[i].push(opts.cardId);
+      result="「"+RELIC_BY_ID[opts.cardId].name+"」を手札に戻しました。"; break;}
+    default: return {ok:false,msg:"未知のカードです"};
+  }
+  state.hands[i].splice(hi,1);
+  state.usedRelics.push(cardId);
+  state.turn.relicUsed=true;
+  log(state,"調査隊"+EXPLORER_COLORS[i]+"が遺物カード「"+RELIC_BY_ID[cardId].name+"」を使用しました。","explorers");
+  log(state,"「"+RELIC_BY_ID[cardId].name+"」の結果: "+result,i);
+  return {ok:true,result};
+}
+function transferRelic(state,i,cardId,ally){
+  if(state.winner||state.turn.side!=="explorer"||state.turn.explorer!==i)
+    return {ok:false,msg:"あなたの手番ではありません"};
+  if(state.turn.relicUsed)return {ok:false,msg:"遺物カードの使用/譲渡は手番中1回までです"};
+  const hi=state.hands[i].indexOf(cardId);
+  if(hi<0||ally===i||ally===undefined)return {ok:false,msg:"譲渡できません"};
+  state.hands[i].splice(hi,1); state.hands[ally].push(cardId);
+  state.turn.relicUsed=true;
+  log(state,"調査隊"+EXPLORER_COLORS[i]+"が遺物カードを調査隊"+EXPLORER_COLORS[ally]+"に渡しました。","explorers");
+  return {ok:true};
+}
+/* ---------- UI / オンライン ---------- */
+const firebaseConfig = {
+  apiKey: "AIzaSyAimbgtcFMiwrIUD_cqBiQt63xPwbWO894",
+  authDomain: "shadow-raiders-8f62c.firebaseapp.com",
+  databaseURL: "https://shadow-raiders-8f62c-default-rtdb.firebaseio.com",
+  projectId: "shadow-raiders-8f62c",
+  storageBucket: "shadow-raiders-8f62c.firebasestorage.app",
+  messagingSenderId: "85695635039",
+  appId: "1:85695635039:web:e03a9462fd0a95fcc105ea"
+};
+let db=null;
+try{ if(typeof firebase!=="undefined"){ firebase.initializeApp(firebaseConfig); db=firebase.database(); } }catch(e){ console.warn("firebase init failed",e); }
+
+let MODE=null;              // "local" | "online"
+let G=null;                 // ゲーム状態
+let viewRole="guardian";    // "guardian" | 調査隊index
+let setupMaze=null, setupTool="wall", setupCount=2, draftConfig=null;
+let MY={clientId:"c"+Math.random().toString(36).slice(2,10),name:"",seat:null};
+let ROOM=null, roomRef=null, isHost=false, syncV=0;
+
+function $(s){return document.querySelector(s);}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function show(id){["scr-home","scr-local","scr-online","scr-setup","scr-game"].forEach(s=>$("#"+s).classList.toggle("hidden",s!==id));}
+function cloneConfig(){return JSON.parse(JSON.stringify(DEFAULT_CONFIG));}
+function roleName(r){return r==="guardian"?"ガーディアン":"調査隊"+EXPLORER_COLORS[r];}
+function canAct(){
+  if(!G||G.winner)return false;
+  if(MODE==="local")return viewRole===G.turn.side||(G.turn.side==="explorer"&&viewRole===G.turn.explorer);
+  const myTurn=G.turn.side==="guardian"?MY.seat==="guardian":MY.seat===G.turn.explorer;
+  return myTurn&&viewRole===(G.turn.side==="guardian"?"guardian":G.turn.explorer);
+}
+function pushState(){
+  if(MODE==="online"&&roomRef&&G){ syncV++; G._v=syncV; G._by=MY.clientId;
+    roomRef.child("game").set(G).catch(()=>{}); }
+}
+function afterAction(){ pushState(); renderGame(); }
+
+/* 設定UI */
+function renderConfigArea(){
+  const n=parseInt($("#localCount").value,10);
+  draftConfig=cloneConfig();
+  const st=draftConfig.stacksByCount[n];
+  $("#configArea").innerHTML=
+    '<div class="row"><label>地図タイル（山1〜3）</label>'+
+    st.map((v,i)=>'<input type="number" min="1" max="30" value="'+v+'" id="cfgStack'+i+'" style="width:64px">').join("")+'</div>'+
+    '<div class="row"><label>初期手札 <input type="number" id="cfgHand" min="0" max="5" value="'+draftConfig.initialHand+'" style="width:64px"></label>'+
+    '<label>攻撃時の回収タイル/人 <input type="number" id="cfgAtk" min="0" max="9" value="'+draftConfig.attackTiles+'" style="width:64px"></label></div>'+
+    '<p class="warn">※初期値は3rd Edition Manual ver.2.0の値です（調整ルール用に変更可）。</p>';
+}
+function readConfig(n){
+  const cfg=cloneConfig();
+  if(MODE==="local"&&$("#cfgStack0")){
+    cfg.stacksByCount[n]=[0,1,2].map(i=>Math.max(1,parseInt($("#cfgStack"+i).value,10)||1));
+    cfg.initialHand=Math.max(0,parseInt($("#cfgHand").value,10)||0);
+    cfg.attackTiles=Math.max(0,parseInt($("#cfgAtk").value,10)||0);
+  }
+  return cfg;
+}
+
+/* 迷宮作成 */
+function emptyMaze(){return Array.from({length:W*H},()=>({type:"room",start:null,guardian:false}));}
+function startSetup(n){
+  setupCount=n; setupMaze=emptyMaze(); setupTool="wall";
+  show("scr-setup"); renderSetup();
+}
+function renderSetup(){
+  const tools=[["room","部屋"],["wall","内壁"]];
+  for(let i=0;i<setupCount;i++)tools.push(["start"+i,"スタート"+EXPLORER_COLORS[i]]);
+  tools.push(["guardian","ガーディアン開始"]);
+  $("#toolArea").innerHTML=tools.map(t=>
+    '<button data-tool="'+t[0]+'" class="'+(setupTool===t[0]?"sel":"")+'">'+t[1]+'</button>').join("");
+  document.querySelectorAll("[data-tool]").forEach(b=>b.onclick=()=>{setupTool=b.dataset.tool;renderSetup();});
+  const board=$("#setupBoard"); board.innerHTML="";
+  setupMaze.forEach((c,i)=>{
+    const d=document.createElement("div");
+    d.className="cell clickable "+c.type;
+    let label=c.type==="wall"?"🧱":"";
+    if(c.start!==null)label=EXPLORER_ICONS[c.start];
+    if(c.guardian)label+="👁";
+    d.textContent=label;
+    d.onclick=()=>{applyTool(i);renderSetup();};
+    board.appendChild(d);
+  });
+  const v=validateMaze(setupMaze,setupCount,readConfig(setupCount));
+  $("#setupCheck").innerHTML=
+    (v.errors.length?v.errors.map(e=>'<div class="err">✕ '+esc(e)+'</div>').join(""):'<div class="ok">✓ 迷宮として成立しています</div>')+
+    v.warnings.map(w=>'<div class="warn">⚠ '+esc(w)+'</div>').join("");
+  $("#btnStartGame").disabled=v.errors.length>0;
+}
+function applyTool(i){
+  const c=setupMaze[i];
+  if(setupTool==="room"){c.type="room";}
+  else if(setupTool==="wall"){c.type="wall";c.start=null;c.guardian=false;}
+  else if(setupTool.startsWith("start")){
+    const si=parseInt(setupTool.slice(5),10);
+    setupMaze.forEach(m=>{if(m.start===si)m.start=null;});
+    c.type="room"; c.start=si;
+  }else if(setupTool==="guardian"){
+    setupMaze.forEach(m=>m.guardian=false);
+    c.type="room"; c.guardian=true;
+  }
+}
+
+/* ゲーム描画 */
+function visibleLog(){
+  return G.log.filter(l=>l.vis==="all"||l.vis===viewRole||
+    (l.vis==="explorers"&&viewRole!=="guardian"));
+}
+function renderGame(){
+  if(!G)return;
+  show("scr-game");
+  $("#modeLabel").textContent=MODE==="online"?"オンライン部屋 "+(ROOM?ROOM.code:""):"ローカル";
+  $("#turnLabel").textContent=G.winner?
+    (G.winner==="guardian"?"👁 ガーディアンの勝利":"🎉 調査隊の勝利")+"（"+G.endReason+"）":
+    G.turn.side==="escape"?"調査隊全員の手番終了（脱出宣言の機会）":
+    G.turn.side==="guardian"?"手番: ガーディアン（残り直進"+G.turn.guardianMovesLeft+"回）":
+    G.turn.side==="choose"?"手番: 調査隊（行動順を選択中／残り: "+
+      remainingExplorers(G).map(i=>EXPLORER_COLORS[i]).join("・")+"）":
+    "手番: 調査隊"+EXPLORER_COLORS[G.turn.explorer]+(G.turn.extra?"（追加手番）":"")+
+      "（未行動: "+remainingExplorers(G).filter(i=>i!==G.turn.explorer).map(i=>EXPLORER_COLORS[i]).join("・")+"）";
+  $("#viewLabel").textContent="表示中: "+roleName(viewRole)+(MODE==="online"?"（あなた: "+(MY.seat===null?"観戦":roleName(MY.seat))+"）":"");
+  // 役割切替（ローカルのみ。オンラインは自分の席固定）
+  const rs=$("#roleSwitch"); rs.innerHTML="";
+  if(MODE==="local"){
+    const roles=["guardian"]; for(let i=0;i<G.nExplorers;i++)roles.push(i);
+    roles.forEach(r=>{
+      const b=document.createElement("button");
+      b.textContent=roleName(r)+"画面"; if(r===viewRole)b.className="sel";
+      b.onclick=()=>{ if(r!==viewRole){ viewRole=r;
+        $("#curtainText").textContent=roleName(r)+"に画面を渡してください";
+        $("#curtain").classList.remove("hidden"); renderGame(); } };
+      rs.appendChild(b);
+    });
+  }
+  // スタック表示
+  const cur=G.stacks.findIndex(s=>s>0);
+  $("#stackArea").innerHTML=G.stacks.map((s,i)=>
+    '<span class="stack'+(i===cur?" cur":"")+'">山'+(i+1)+': '+s+'枚</span>').join("")+
+    '<span class="stack">残り合計 '+totalTiles(G)+'枚</span>'+
+    '<span class="stack">発掘タイル '+G.excavation+'枚</span>'+
+    '<span class="stack">ガーディアン直進 '+guardianMoveCount(G)+'回</span>';
+  $("#noticeArea").textContent=G.notice||"";
+  renderBoard(); renderActions(); renderHand();
+  $("#log").innerHTML=visibleLog().map(l=>"<div>"+esc(l.text)+"</div>").join("");
+  $("#log").scrollTop=$("#log").scrollHeight;
+}
+function renderBoard(){
+  const board=$("#gameBoard"); board.innerHTML="";
+  if(viewRole==="guardian"){
+    $("#boardTitle").textContent="迷宮全体（ガーディアン画面）";
+    $("#boardNote").textContent="👁=ガーディアン、色丸=調査隊（立=ターゲット／伏=非ターゲット）。直進先をクリック、移動を終えたら攻撃判定。";
+    board.style.gridTemplateColumns="repeat(5,auto)";
+    const moves=canAct()?guardianMoves(G):[];
+    const moveSet=new Set(moves.map(m=>m.x+","+m.y));
+    G.maze.forEach((c,i)=>{
+      const x=i%W,y=(i/W)|0,d=document.createElement("div");
+      d.className="cell "+c.type;
+      let label=c.type==="wall"?"🧱":"";
+      const here=G.explorers.map((e,j)=>e.x===x&&e.y===y?EXPLORER_ICONS[j]+(G.targets[j]?"立":"伏"):"").join("");
+      if(here)label=here;
+      if(G.guardian.x===x&&G.guardian.y===y)label="👁"+here;
+      d.textContent=label;
+      if(c.start!==null){const t=document.createElement("span");t.className="tag";t.textContent="S"+EXPLORER_COLORS[c.start];d.appendChild(t);}
+      if(moveSet.has(x+","+y)){d.classList.add("clickable");
+        d.onclick=()=>{const r=doGuardianMove(G,{x,y});if(!r.ok)alert(r.msg);afterAction();};}
+      board.appendChild(d);
+    });
+  }else{
+    const i=viewRole,map=G.mappings[i],rel=G.relPos[i];
+    $("#boardTitle").textContent="マッピングシート（調査隊"+EXPLORER_COLORS[i]+"）";
+    $("#boardNote").textContent="自分のスタートを原点とした相対マップ。既知の部屋をクリックで自由移動。";
+    const keys=Object.keys(map).map(k=>k.split(",").map(Number));
+    let minX=Math.min(-2,...keys.map(k=>k[0])),maxX=Math.max(2,...keys.map(k=>k[0]));
+    let minY=Math.min(-2,...keys.map(k=>k[1])),maxY=Math.max(2,...keys.map(k=>k[1]));
+    board.style.gridTemplateColumns="repeat("+(maxX-minX+1)+",auto)";
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+      const d=document.createElement("div"),v=map[x+","+y];
+      d.className="cell "+(v==="room"?"room":v==="wall"?"wall":"unknown");
+      d.textContent=v==="wall"?"🧱":v==="room"?"":"？";
+      if(x===0&&y===0){const t=document.createElement("span");t.className="tag";t.textContent="START";d.appendChild(t);}
+      if(x===rel.x&&y===rel.y)d.textContent=EXPLORER_ICONS[i];
+      if(canAct()&&v==="room"&&!(x===rel.x&&y===rel.y)){
+        d.classList.add("clickable");
+        d.onclick=()=>{const r=doFreeMove(G,i,x,y);if(!r.ok)alert(r.msg);afterAction();};
+      }
+      board.appendChild(d);
+    }
+  }
+}
+function renderActions(){
+  const area=$("#actionArea"); area.innerHTML="";
+  if(G.winner){area.innerHTML='<p class="big">'+(G.winner==="guardian"?"ガーディアンの勝利":"調査隊の勝利")+'</p><p>'+esc(G.endReason)+'</p>';return;}
+  if(G.turn.side==="escape"){
+    area.innerHTML="<p>全員の手番が終了しました。全員が同じマスに集まっていると推理できれば、ゲーム中1度だけ「脱出」を宣言できます。外れればガーディアンの勝利です。</p>";
+    const row=document.createElement("div");row.className="row";
+    const b1=document.createElement("button");b1.className="danger";b1.textContent="脱出を宣言する";
+    if(MODE==="online"&&MY.seat==="guardian")b1.disabled=true;
+    b1.onclick=()=>{if(confirm("脱出を宣言しますか？ 全員が同じマスにいなければガーディアンの勝利です。")){
+      declareEscape(G,MY.seat);afterAction();}};
+    const b2=document.createElement("button");b2.textContent="宣言しない（次のラウンドへ）";
+    if(MODE==="online"&&MY.seat==="guardian")b2.disabled=true;
+    b2.onclick=()=>{declineEscape(G);afterAction();};
+    row.append(b1,b2);area.appendChild(row);return;
+  }
+  if(G.turn.side==="choose"){
+    const rest=remainingExplorers(G);
+    area.innerHTML="<p>次に行動する調査隊を選んでください（順番は毎回自由に決められます）。</p>";
+    const row=document.createElement("div");row.className="row";
+    rest.forEach(i=>{
+      const b=document.createElement("button");
+      b.textContent=EXPLORER_ICONS[i]+" 調査隊"+EXPLORER_COLORS[i]+"が行動する";
+      // オンラインでは自分の席の分だけ開始できる。ローカルは誰の分でも選べる
+      if(MODE==="online"&&MY.seat!==i)b.disabled=true;
+      b.onclick=()=>{
+        const r=chooseExplorer(G,i);
+        if(!r.ok){alert(r.msg);return;}
+        if(MODE==="local"&&viewRole!==i){viewRole=i;
+          $("#curtainText").textContent=roleName(i)+"に画面を渡してください";
+          $("#curtain").classList.remove("hidden");}
+        afterAction();
+      };
+      row.appendChild(b);
+    });
+    area.appendChild(row);
+    if(MODE==="online"&&!rest.includes(MY.seat))
+      area.innerHTML+='<p style="color:var(--mut)">あなたは行動済みです。仲間の行動を待っています…</p>';
+    return;
+  }
+  if(!canAct()){
+    area.innerHTML='<p style="color:var(--mut)">'+(G.turn.side==="guardian"?"ガーディアン":"調査隊"+EXPLORER_COLORS[G.turn.explorer])+'の手番です。待機中…</p>';
+    return;
+  }
+  if(viewRole==="guardian"){
+    area.innerHTML="<p>直進先のマスを盤面でクリックしてください（距離制限なし、残り直進"+G.turn.guardianMovesLeft+"回）。移動を終えると攻撃判定を行います。</p>";
+    const b=document.createElement("button"); b.textContent="移動を終了する（攻撃判定）";
+    b.onclick=()=>{doGuardianMove(G,null);afterAction();};
+    area.appendChild(b); return;
+  }
+  const i=viewRole;
+  if(G.turn.pendingMove){
+    area.innerHTML="<p>通路を発見しました。進みますか？</p>";
+    const b1=document.createElement("button");b1.className="primary";b1.textContent="進む";
+    b1.onclick=()=>{resolvePendingMove(G,i,true);afterAction();};
+    const b2=document.createElement("button");b2.textContent="留まる";
+    b2.onclick=()=>{resolvePendingMove(G,i,false);afterAction();};
+    area.append(b1,b2); return;
+  }
+  const p=document.createElement("p");
+  p.textContent=(G.fallen[i]?"コマが倒れているため探索・移動はできません。遺物カードの使用/譲渡か手番終了を選んでください。":
+    "探索する方向を選んでください（左端の山から地図タイル1枚。壁ならコマが倒れて発掘タイルを1枚除去）。既知の部屋へは盤面クリックで自由移動できます。");
+  area.appendChild(p);
+  const dg=document.createElement("div");dg.className="dirgrid";
+  const layout=[null,"N",null,"W",null,"E",null,"S",null];
+  const arrows={N:"↑北",E:"→東",S:"↓南",W:"←西"};
+  layout.forEach(k=>{
+    if(!k){dg.appendChild(document.createElement("span"));return;}
+    const b=document.createElement("button");b.textContent=arrows[k];
+    b.disabled=!!G.fallen[i];
+    b.onclick=()=>{const r=doExplore(G,i,k);if(!r.ok)alert(r.msg);afterAction();};
+    dg.appendChild(b);
+  });
+  area.appendChild(dg);
+  const row=document.createElement("div");row.className="row";
+  const end=document.createElement("button");end.textContent="手番を終了する";
+  end.onclick=()=>{endExplorerTurn(G);afterAction();};
+  row.append(end); area.appendChild(row);
+}
+function renderHand(){
+  const area=$("#handArea"); area.innerHTML="";
+  if(viewRole==="guardian"){
+    area.innerHTML=G.hands.map((h,i)=>'<span class="stack">調査隊'+EXPLORER_COLORS[i]+'の手札: '+h.length+'枚</span>').join(" ");
+    return;
+  }
+  const i=viewRole,hand=G.hands[i];
+  if(!hand.length){area.innerHTML='<p style="color:var(--mut)">手札はありません。壁探索で発掘タイルの最後の1枚を除くと獲得できます。</p>';return;}
+  hand.forEach(cardId=>{
+    const r=RELIC_BY_ID[cardId],d=document.createElement("div");d.className="card";
+    d.innerHTML="<b>"+esc(r.name)+"</b><p>"+esc(r.desc)+"</p>";
+    const use=document.createElement("button");use.textContent="使う";
+    use.disabled=!canAct()||G.turn.relicUsed;
+    use.onclick=()=>useRelicUI(i,cardId);
+    d.appendChild(use);
+    if(G.nExplorers>1){
+      const sel=document.createElement("select");
+      for(let j=0;j<G.nExplorers;j++)if(j!==i){
+        const o=document.createElement("option");o.value=j;o.textContent=EXPLORER_COLORS[j]+"へ譲渡";sel.appendChild(o);}
+      const tr=document.createElement("button");tr.textContent="渡す";
+      tr.disabled=!canAct()||G.turn.relicUsed;
+      tr.onclick=()=>{const res=transferRelic(G,i,cardId,parseInt(sel.value,10));
+        if(!res.ok)alert(res.msg);afterAction();};
+      d.append(sel,tr);
+    }
+    area.appendChild(d);
+  });
+  if(G.turn.relicUsed&&canAct())area.innerHTML+='<p class="warn">この手番の遺物カード使用/譲渡は済んでいます。</p>';
+}
+function useRelicUI(i,cardId){
+  let opts={};
+  if(cardId==="club"){
+    const dir=prompt("方向を入力してください（N=北 / E=東 / S=南 / W=西）","N");
+    if(!dir)return; opts.dir=dir.trim().toUpperCase();
+  }
+  if(cardId==="disc"){
+    const others=[];for(let j=0;j<G.nExplorers;j++)if(j!==i)others.push(j);
+    if(!others.length){alert("仲間がいません");return;}
+    const a=prompt("追加手番を与える仲間（"+others.map(j=>j+"="+EXPLORER_COLORS[j]).join(" / ")+"）",String(others[0]));
+    if(a===null)return; opts.ally=parseInt(a,10);
+  }
+  if(cardId==="coffin"){
+    if(!G.usedRelics.length){alert("使用済みの遺物カードがありません");return;}
+    const list=G.usedRelics.map((c,k)=>k+"="+RELIC_BY_ID[c].name).join(" / ");
+    const a=prompt("回収するカード（"+list+"）","0");
+    if(a===null)return; opts.cardId=G.usedRelics[parseInt(a,10)];
+  }
+  const res=useRelic(G,i,cardId,opts);
+  if(!res.ok){alert(res.msg);return;}
+  alert(res.result);
+  afterAction();
+}
+
+/* オンライン */
+function genCode(){const cs="ABCDEFGHJKMNPQRSTUVWXYZ23456789";let s="";
+  for(let i=0;i<4;i++)s+=cs[Math.floor(Math.random()*cs.length)];return s;}
+function seatLabel(seat){return seat==="guardian"?"ガーディアン":"調査隊"+EXPLORER_COLORS[seat];}
+function inviteUrlFor(code){
+  let base;
+  if(location.protocol==="http:"||location.protocol==="https:")base=location.origin+location.pathname;
+  else base=location.href.split(/[?#]/)[0];
+  return base+"?room="+encodeURIComponent(code);
+}
+async function createRoom(){
+  if(!db){$("#onStatus").textContent="オンラインに接続できません（ネットワーク確認）";return;}
+  MY.name=$("#onName").value||"プレイヤー"; MY.seat=null; isHost=true;
+  const n=parseInt($("#onCount").value,10),code=genCode();
+  ROOM={code,hostId:MY.clientId,nExplorers:n,status:"lobby"};
+  roomRef=db.ref("fogsite/rooms/"+code);
+  await roomRef.set({meta:ROOM,members:{[MY.clientId]:{name:MY.name,seat:""}},game:null});
+  enterLobby();
+}
+async function joinRoom(){
+  if(!db){$("#onStatus").textContent="オンラインに接続できません（ネットワーク確認）";return;}
+  MY.name=$("#onName").value||"プレイヤー"; MY.seat=null; isHost=false;
+  const code=$("#onCode").value.trim().toUpperCase();
+  if(!code){$("#onStatus").textContent="部屋コードを入力してください";return;}
+  roomRef=db.ref("fogsite/rooms/"+code);
+  const snap=await roomRef.child("meta").once("value");
+  if(!snap.exists()){$("#onStatus").textContent="部屋が見つかりません";return;}
+  ROOM=snap.val();
+  await roomRef.child("members/"+MY.clientId).set({name:MY.name,seat:""});
+  enterLobby();
+}
+function enterLobby(){
+  MODE="online"; $("#lobbyArea").classList.remove("hidden");
+  $("#lobbyCode").textContent=ROOM.code;
+  $("#inviteUrl").value=inviteUrlFor(ROOM.code);
+  try{history.replaceState(null,"",inviteUrlFor(ROOM.code));}catch(e){}
+  $("#modeLabel").textContent="オンライン部屋 "+ROOM.code;
+  roomRef.on("value",snap=>{
+    const data=snap.val(); if(!data)return;
+    ROOM=data.meta;
+    renderLobby(data.members||{});
+    if(data.game&&(!G||data.game._v!==G._v||data.game._by!==MY.clientId)){
+      G=normalizeState(data.game); syncV=Math.max(syncV,G._v||0);
+      viewRole=MY.seat===null?"guardian":MY.seat;
+      renderGame();
+    }else if(ROOM.status==="setup"&&!data.game){
+      if(MY.seat==="guardian"&&$("#scr-setup").classList.contains("hidden")){
+        startSetup(ROOM.nExplorers);
+      }else if(MY.seat!=="guardian"){
+        show("scr-setup");
+        $("#setupWait").textContent="ガーディアンが迷宮を作成中です。待機してください…";
+        $("#btnStartGame").disabled=true;
+      }
+    }
+  });
+}
+function renderLobby(members){
+  const area=$("#seatArea"); if(!area)return;
+  const seats=["guardian"]; for(let i=0;i<ROOM.nExplorers;i++)seats.push(i);
+  area.innerHTML="";
+  seats.forEach(seat=>{
+    const occ=Object.entries(members).find(([,m])=>String(m.seat)===String(seat));
+    const b=document.createElement("button");b.className="seatbtn";
+    b.textContent=seatLabel(seat)+": "+(occ?occ[1].name:"空席");
+    if(occ&&occ[0]===MY.clientId)b.classList.add("sel");
+    b.disabled=!!occ&&occ[0]!==MY.clientId;
+    b.onclick=async()=>{ MY.seat=seat;
+      await roomRef.child("members/"+MY.clientId+"/seat").set(String(seat)); };
+    area.appendChild(b);
+  });
+  const mine=members[MY.clientId];
+  if(mine&&mine.seat!==""&&mine.seat!==undefined)
+    MY.seat=mine.seat==="guardian"?"guardian":parseInt(mine.seat,10);
+  $("#btnOnlineStart").disabled=!isHost;
+  $("#lobbyMsg").textContent=isHost?"全員の席が決まったら開始してください。":"ホストの開始を待っています。";
+}
+
+/* イベント配線 */
+function initUI(){
+  $("#btnLocal").onclick=()=>{MODE="local";show("scr-local");renderConfigArea();};
+  $("#btnOnline").onclick=()=>{MODE="online";show("scr-online");};
+  $("#btnBackHome1").onclick=()=>show("scr-home");
+  $("#btnBackHome2").onclick=()=>show("scr-home");
+  $("#localCount").onchange=renderConfigArea;
+  $("#btnLocalStart").onclick=()=>startSetup(parseInt($("#localCount").value,10));
+  $("#btnCreate").onclick=()=>createRoom().catch(e=>$("#onStatus").textContent="エラー: "+e.message);
+  $("#btnJoin").onclick=()=>joinRoom().catch(e=>$("#onStatus").textContent="エラー: "+e.message);
+  $("#btnCopyInvite").onclick=async()=>{
+    const url=$("#inviteUrl").value; if(!url)return;
+    let ok=false;
+    try{await navigator.clipboard.writeText(url);ok=true;}
+    catch(e){const el=$("#inviteUrl");el.focus();el.select();try{ok=document.execCommand("copy");}catch(_){}}
+    $("#inviteHint").textContent=ok?"招待URLをコピーしました！仲間に送ってね。":"コピーできませんでした。URL欄を選択してコピーしてください。";
+  };
+  $("#btnOnlineStart").onclick=async()=>{
+    if(!isHost)return;
+    await roomRef.child("meta/status").set("setup");
+  };
+  $("#btnSampleMaze").onclick=()=>{
+    const m=sampleMaze(setupCount,readConfig(setupCount));
+    if(m){setupMaze=m;renderSetup();}else alert("生成に失敗しました。もう一度押してください。");
+  };
+  $("#btnClearMaze").onclick=()=>{setupMaze=emptyMaze();renderSetup();};
+  $("#btnStartGame").onclick=()=>{
+    const cfg=readConfig(setupCount);
+    G=newGame(setupMaze,setupCount,cfg);
+    viewRole="guardian";
+    if(MODE==="online"){ viewRole=MY.seat===null?"guardian":MY.seat; pushState(); }
+    renderGame();
+    if(MODE==="local"){
+      $("#curtainText").textContent="ガーディアンから開始します。画面を渡してください";
+      $("#curtain").classList.remove("hidden");
+    }
+  };
+  $("#btnCurtain").onclick=()=>$("#curtain").classList.add("hidden");
+  $("#btnReset").onclick=()=>{ if(roomRef)roomRef.off(); G=null;ROOM=null;MY.seat=null;show("scr-home"); };
+}
+if(typeof document!=="undefined"&&document.getElementById("btnLocal")){
+  initUI();
+  /* 招待URL（?room=XXXX）で開いたら、コードを自動入力してそのまま部屋に入る */
+  let inviteCode="";
+  try{inviteCode=(new URLSearchParams(location.search).get("room")||"").trim().toUpperCase();}catch(e){}
+  if(/^[A-Z0-9]{4}$/.test(inviteCode)){
+    MODE="online";show("scr-online");
+    $("#onCode").value=inviteCode;
+    $("#onStatus").textContent="招待URLから部屋 "+inviteCode+" に入っています…";
+    joinRoom().catch(e=>$("#onStatus").textContent="エラー: "+e.message);
+  }
+}
+
+if(typeof module!=="undefined"&&module.exports){
+  module.exports={validateMaze,bfsDist,directionLabel,closenessLabel,guardianRange,guardianMoves,
+    sampleMaze,newGame,consumeTiles,doGuardianMove,doExplore,resolvePendingMove,doFreeMove,
+    declareEscape,declineEscape,useRelic,transferRelic,totalTiles,chooseExplorer,remainingExplorers,guardianMoveCount,checkTimeout,
+    endExplorerTurn,endGuardianTurn,normalizeState,DEFAULT_CONFIG,RELICS};
+}
+</script>
+</body>
+</html>
