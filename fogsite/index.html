@@ -94,7 +94,7 @@ summary{cursor:pointer;color:var(--ink)}
   <div class="row"><label>名前 <input id="onName" value="プレイヤー" maxlength="12"></label></div>
   <div class="row">
     <label>調査隊のコマ数
-      <select id="onCount"><option value="2" selected>2人</option><option value="3">3人</option></select>
+      <select id="onCount"><option value="2" selected>2体</option><option value="3">3体</option></select>
     </label>
     <button class="primary" id="btnCreate">部屋を作る</button>
   </div>
@@ -667,7 +667,11 @@ let MODE=null;              // "local" | "online"
 let G=null;                 // ゲーム状態
 let viewRole="guardian";    // "guardian" | 調査隊index
 let setupMaze=null, setupTool="wall", setupCount=2, draftConfig=null;
-let MY={clientId:"c"+Math.random().toString(36).slice(2,10),name:"",seat:null};
+let MY={clientId:"c"+Math.random().toString(36).slice(2,10),name:"",seat:null,seats:[]};
+let lastMembers={};
+function hasSeat(seat){return MY.seats.some(x=>String(x)===String(seat));}
+function memberSeats(m){if(!m)return[];let v=m.seats!==undefined?m.seats:(m.seat!==undefined&&m.seat!==""?[m.seat]:[]);if(v&&typeof v==="object"&&!Array.isArray(v))v=Object.values(v);return (v||[]).map(x=>x==="guardian"?"guardian":parseInt(x,10));}
+function refreshMySeat(){if(hasSeat("guardian"))MY.seat="guardian";else if(G&&G.turn&&G.turn.side==="explorer"&&hasSeat(G.turn.explorer))MY.seat=G.turn.explorer;else{const e=MY.seats.find(x=>x!=="guardian");MY.seat=e===undefined?null:e;}if(MODE==="online"&&MY.seat!==null)viewRole=MY.seat;}
 let ROOM=null, roomRef=null, isHost=false, syncV=0;
 
 function $(s){return document.querySelector(s);}
@@ -678,7 +682,7 @@ function roleName(r){return r==="guardian"?"ガーディアン":"調査隊"+EXPL
 function canAct(){
   if(!G||G.winner)return false;
   if(MODE==="local")return viewRole===G.turn.side||(G.turn.side==="explorer"&&viewRole===G.turn.explorer);
-  const myTurn=G.turn.side==="guardian"?MY.seat==="guardian":MY.seat===G.turn.explorer;
+  const myTurn=G.turn.side==="guardian"?hasSeat("guardian"):hasSeat(G.turn.explorer);
   return myTurn&&viewRole===(G.turn.side==="guardian"?"guardian":G.turn.explorer);
 }
 function pushState(){
@@ -760,6 +764,7 @@ function visibleLog(){
 }
 function renderGame(){
   if(!G)return;
+  if(MODE==="online")refreshMySeat();
   show("scr-game");
   $("#modeLabel").textContent=MODE==="online"?"オンライン部屋 "+(ROOM?ROOM.code:""):"ローカル";
   $("#turnLabel").textContent=G.winner?
@@ -770,7 +775,7 @@ function renderGame(){
       remainingExplorers(G).map(i=>EXPLORER_COLORS[i]).join("・")+"）":
     "手番: 調査隊"+EXPLORER_COLORS[G.turn.explorer]+(G.turn.extra?"（追加手番）":"")+
       "（未行動: "+remainingExplorers(G).filter(i=>i!==G.turn.explorer).map(i=>EXPLORER_COLORS[i]).join("・")+"）";
-  $("#viewLabel").textContent="表示中: "+roleName(viewRole)+(MODE==="online"?"（あなた: "+(MY.seat===null?"観戦":roleName(MY.seat))+"）":"");
+  $("#viewLabel").textContent="表示中: "+roleName(viewRole)+(MODE==="online"?"（あなた: "+(MY.seats.length?MY.seats.map(roleName).join("・"):"観戦")+"）":"");
   // 役割切替（ローカルのみ。オンラインは自分の席固定）
   const rs=$("#roleSwitch"); rs.innerHTML="";
   if(MODE==="local"){
@@ -846,11 +851,11 @@ function renderActions(){
     area.innerHTML="<p>全員の手番が終了しました。全員が同じマスに集まっていると推理できれば、ゲーム中1度だけ「脱出」を宣言できます。外れればガーディアンの勝利です。</p>";
     const row=document.createElement("div");row.className="row";
     const b1=document.createElement("button");b1.className="danger";b1.textContent="脱出を宣言する";
-    if(MODE==="online"&&MY.seat==="guardian")b1.disabled=true;
+    if(MODE==="online"&&!MY.seats.some(x=>x!=="guardian"))b1.disabled=true;
     b1.onclick=()=>{if(confirm("脱出を宣言しますか？ 全員が同じマスにいなければガーディアンの勝利です。")){
-      declareEscape(G,MY.seat);afterAction();}};
+      declareEscape(G,MODE==="online"?MY.seats.find(x=>x!=="guardian"):MY.seat);afterAction();}};
     const b2=document.createElement("button");b2.textContent="宣言しない（次のラウンドへ）";
-    if(MODE==="online"&&MY.seat==="guardian")b2.disabled=true;
+    if(MODE==="online"&&!MY.seats.some(x=>x!=="guardian"))b2.disabled=true;
     b2.onclick=()=>{declineEscape(G);afterAction();};
     row.append(b1,b2);area.appendChild(row);return;
   }
@@ -862,7 +867,7 @@ function renderActions(){
       const b=document.createElement("button");
       b.textContent=EXPLORER_ICONS[i]+" 調査隊"+EXPLORER_COLORS[i]+"が行動する";
       // オンラインでは自分の席の分だけ開始できる。ローカルは誰の分でも選べる
-      if(MODE==="online"&&MY.seat!==i)b.disabled=true;
+      if(MODE==="online"&&!hasSeat(i))b.disabled=true;
       b.onclick=()=>{
         const r=chooseExplorer(G,i);
         if(!r.ok){alert(r.msg);return;}
@@ -874,8 +879,8 @@ function renderActions(){
       row.appendChild(b);
     });
     area.appendChild(row);
-    if(MODE==="online"&&!rest.includes(MY.seat))
-      area.innerHTML+='<p style="color:var(--mut)">あなたは行動済みです。仲間の行動を待っています…</p>';
+    if(MODE==="online"&&!rest.some(i=>hasSeat(i)))
+      area.innerHTML+='<p style="color:var(--mut)">'+(hasSeat("guardian")?"調査隊が行動順を選んでいます…":"あなたは行動済みです。仲間の行動を待っています…")+'</p>';
     return;
   }
   if(!canAct()){
@@ -982,23 +987,23 @@ function inviteUrlFor(code){
 }
 async function createRoom(){
   if(!db){$("#onStatus").textContent="オンラインに接続できません（ネットワーク確認）";return;}
-  MY.name=$("#onName").value||"プレイヤー"; MY.seat=null; isHost=true;
+  MY.name=$("#onName").value||"プレイヤー"; MY.seat=null; MY.seats=[]; isHost=true;
   const n=parseInt($("#onCount").value,10),code=genCode();
   ROOM={code,hostId:MY.clientId,nExplorers:n,status:"lobby"};
   roomRef=db.ref("fogsite/rooms/"+code);
-  await roomRef.set({meta:ROOM,members:{[MY.clientId]:{name:MY.name,seat:""}},game:null});
+  await roomRef.set({meta:ROOM,members:{[MY.clientId]:{name:MY.name,seats:[]}},game:null});
   enterLobby();
 }
 async function joinRoom(){
   if(!db){$("#onStatus").textContent="オンラインに接続できません（ネットワーク確認）";return;}
-  MY.name=$("#onName").value||"プレイヤー"; MY.seat=null; isHost=false;
+  MY.name=$("#onName").value||"プレイヤー"; MY.seat=null; MY.seats=[]; isHost=false;
   const code=$("#onCode").value.trim().toUpperCase();
   if(!code){$("#onStatus").textContent="部屋コードを入力してください";return;}
   roomRef=db.ref("fogsite/rooms/"+code);
   const snap=await roomRef.child("meta").once("value");
   if(!snap.exists()){$("#onStatus").textContent="部屋が見つかりません";return;}
   ROOM=snap.val();
-  await roomRef.child("members/"+MY.clientId).set({name:MY.name,seat:""});
+  await roomRef.child("members/"+MY.clientId).set({name:MY.name,seats:[]});
   enterLobby();
 }
 function enterLobby(){
@@ -1016,9 +1021,9 @@ function enterLobby(){
       viewRole=MY.seat===null?"guardian":MY.seat;
       renderGame();
     }else if(ROOM.status==="setup"&&!data.game){
-      if(MY.seat==="guardian"&&$("#scr-setup").classList.contains("hidden")){
+      if(hasSeat("guardian")&&$("#scr-setup").classList.contains("hidden")){
         startSetup(ROOM.nExplorers);
-      }else if(MY.seat!=="guardian"){
+      }else if(!hasSeat("guardian")){
         show("scr-setup");
         $("#setupWait").textContent="ガーディアンが迷宮を作成中です。待機してください…";
         $("#btnStartGame").disabled=true;
@@ -1031,20 +1036,23 @@ function renderLobby(members){
   const seats=["guardian"]; for(let i=0;i<ROOM.nExplorers;i++)seats.push(i);
   area.innerHTML="";
   seats.forEach(seat=>{
-    const occ=Object.entries(members).find(([,m])=>String(m.seat)===String(seat));
+    const occ=Object.entries(members).find(([,m])=>memberSeats(m).some(x=>String(x)===String(seat)));
     const b=document.createElement("button");b.className="seatbtn";
     b.textContent=seatLabel(seat)+": "+(occ?occ[1].name:"空席");
     if(occ&&occ[0]===MY.clientId)b.classList.add("sel");
     b.disabled=!!occ&&occ[0]!==MY.clientId;
-    b.onclick=async()=>{ MY.seat=seat;
-      await roomRef.child("members/"+MY.clientId+"/seat").set(String(seat)); };
+    b.onclick=async()=>{ // 席は複数持てる（2人プレイで調査隊2体を担当する等）。クリックで着席/離席
+      if(hasSeat(seat))MY.seats=MY.seats.filter(x=>String(x)!==String(seat));else MY.seats.push(seat);
+      refreshMySeat();
+      await roomRef.child("members/"+MY.clientId+"/seats").set(MY.seats.map(String)); };
     area.appendChild(b);
   });
+  lastMembers=members;
   const mine=members[MY.clientId];
-  if(mine&&mine.seat!==""&&mine.seat!==undefined)
-    MY.seat=mine.seat==="guardian"?"guardian":parseInt(mine.seat,10);
+  if(mine){MY.seats=memberSeats(mine);refreshMySeat();}
   $("#btnOnlineStart").disabled=!isHost;
-  $("#lobbyMsg").textContent=isHost?"全員の席が決まったら開始してください。":"ホストの開始を待っています。";
+    const empty=seats.filter(seat=>!Object.values(members).some(m=>memberSeats(m).some(x=>String(x)===String(seat))));
+  $("#lobbyMsg").textContent=empty.length?("空席があります: "+empty.map(seatLabel).join("・")+"（1人が複数席を担当できます）"):(isHost?"全員の席が決まりました。開始してください。":"ホストの開始を待っています。");
 }
 
 /* イベント配線 */
@@ -1066,6 +1074,9 @@ function initUI(){
   };
   $("#btnOnlineStart").onclick=async()=>{
     if(!isHost)return;
+    const seats=["guardian"]; for(let i=0;i<ROOM.nExplorers;i++)seats.push(i);
+    const empty=seats.filter(seat=>!Object.values(lastMembers).some(m=>memberSeats(m).some(x=>String(x)===String(seat))));
+    if(empty.length){$("#lobbyMsg").textContent="空席があります: "+empty.map(seatLabel).join("・")+"。全席が埋まるまで開始できません（1人が複数席を担当できます）";return;}
     await roomRef.child("meta/status").set("setup");
   };
   $("#btnSampleMaze").onclick=()=>{
@@ -1085,7 +1096,7 @@ function initUI(){
     }
   };
   $("#btnCurtain").onclick=()=>$("#curtain").classList.add("hidden");
-  $("#btnReset").onclick=()=>{ if(roomRef)roomRef.off(); G=null;ROOM=null;MY.seat=null;show("scr-home"); };
+  $("#btnReset").onclick=()=>{ if(roomRef)roomRef.off(); G=null;ROOM=null;MY.seat=null;MY.seats=[];show("scr-home"); };
 }
 if(typeof document!=="undefined"&&document.getElementById("btnLocal")){
   initUI();
